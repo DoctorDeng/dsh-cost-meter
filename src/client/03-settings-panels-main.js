@@ -1125,9 +1125,12 @@
       const [pricingView, setPricingView] = useState('models')
       // 设置页当前标签(issue #29):概览/额度/用量/价格/显示;仅切可见分区,不拆配置与保存逻辑。
       const [activeTab, setTab] = useState('overview')
+      const commandPlan = state?.config?.codingPlans?.commandcode
+      const showCommandCode = commandPlan?.enabled === true || (state?.commandCodeKeyConfigured ?? commandPlan?.keyConfigured) === true
       const codexInstalled = state?.codexCompat?.installed === true && state?.codexCompat?.enabled === true
-      const tab = activeTab === 'export' ? 'statistics' : activeTab === 'codex' && !codexInstalled ? 'overview' : activeTab
-      useEffect(() => { if (!codexInstalled) setTab(current => current === 'codex' ? 'overview' : current) }, [codexInstalled])
+      const hiddenTab = activeTab === 'codex' && !codexInstalled || activeTab === 'commandcode' && !showCommandCode
+      const tab = hiddenTab ? 'overview' : activeTab === 'export' ? 'statistics' : activeTab
+      useEffect(() => { if (hiddenTab) setTab('overview') }, [hiddenTab])
       const [quotaTarget, setQuotaTarget] = useState(null)
       useEffect(() => {
         if (tab !== 'overview' && quotaTarget === 'balance') { setQuotaTarget(null); return }
@@ -1224,7 +1227,7 @@
       const t = makeT(locale)
 
       if (costStore === undefined || state === null) {
-        return el('div', { className: 'cm-section' },
+        return el('div', { className: 'cm-section', ref: api?.observeSidebarDocument, 'data-cm-follow-skin': state?.config?.followSkinTransparency ? '' : undefined },
           el('p', { className: 'cm-empty' }, costStore?.status === 'loading' ? t('readingLedger') : t('ledgerUnavailable')),
           costStore?.error && el('p', { className: 'cm-err', role: 'alert' }, t('ledgerReadFailed', { message: costStore.error })),
           el('button', { className: 'cm-btn', disabled: costStore?.status === 'loading' || !api?.reload, onClick: api?.reload }, t('refresh')))
@@ -1288,7 +1291,7 @@
         ['overview', t('tabOverview')],
         ['statistics', locale === 'en' ? 'Cost statistics' : '计费统计'],
         ['quotas', t('tabQuotas')],
-        ['commandcode', 'CommandCode'],
+        ...(showCommandCode ? [['commandcode', 'CommandCode']] : []),
         ['usage', t('tabUsage')],
         ['pricing', t('tabPricing')],
         // Codex 订阅兼容只在宿主确认插件已安装且启用时显示。
@@ -1302,7 +1305,7 @@
         : saveState.status === 'error'
           ? el('span', { className: 'cm-msg err' }, t('autoSaveFailed', { message: saveState.error ?? '' }))
           : el('span', { className: 'cm-hint' }, saveState.status === 'saved' ? t('autoSavedAt', { time: new Date(saveState.at).toLocaleTimeString() }) : t('autoSaveHint'))
-      return el('div', { className: 'cm-section' },
+      return el('div', { className: 'cm-section', ref: api?.observeSidebarDocument, 'data-cm-follow-skin': state?.config?.followSkinTransparency ? '' : undefined },
         // 标签栏:概览/额度/用量/价格/显示;右侧为全局自动保存状态。
         el('div', { className: 'cm-tabs-row' },
           el('div', { className: 'cm-tabs', role: 'tablist' },
@@ -1594,6 +1597,7 @@
       let lastPoll = Date.now()
       let reloading = false
       let active = true, retrySeconds = 1
+      let retriedOpenDesignAt
       let configRevision = 0, savingConfig = 0, configWrites = Promise.resolve()
       // 宿主在价格表版本未变时省略 config.prices(占轮询载荷 56%):此时沿用上一份,
       // 保证 config.prices 在客户端始终存在(渲染与改价逻辑都按它非空处理)。
@@ -1606,7 +1610,7 @@
         return { ...next, config: { ...next.config, prices: carried } }
       }
       const reload = async () => {
-        if (!active || reloading || savingConfig) return // 保存期间不启动会读到旧配置的轮询。
+        if (!active || reloading || savingConfig) return
         const revision = configRevision
         const current = () => active && revision === configRevision && savingConfig === 0
         reloading = true
@@ -1622,6 +1626,13 @@
           retrySeconds = 1
           store.set({ status: 'ready', error: null, state: withCarriedPrices(state, prev.state) })
           if (prev.state === null) {
+            if (state.codingPlans?.opendesign?.status === 'loading') {
+              // Publish the workspace quota as soon as it finishes, even if
+              // another provider is still busy. A completed request stays cached.
+              const plan = await call('getOpenDesignState').catch(() => null)
+              if (!current()) return
+              if (plan) store.set({ status: 'ready', error: null, state: plan })
+            }
             const fresh = await call('getState')
             if (current()) store.set({ status: 'ready', error: null, state: withCarriedPrices(fresh, state) })
           }
@@ -1640,6 +1651,18 @@
       // 默认 60s 轮询,启用模型卡片时按其 10–60s 设置(页面隐藏时跳过) + visibilitychange 重新可见时立即刷新,避免冻结在加载时刻(#3)。
       const pollTimer = setInterval(() => {
         const state = store.getSnapshot().state, cfg = state?.config.sidebarModels
+        const retryAt = state?.codingPlans?.opendesign?.retryAt
+        if (!document.hidden && !savingConfig && retryAt > 0 && Date.now() >= retryAt && retriedOpenDesignAt !== retryAt) {
+          retriedOpenDesignAt = retryAt
+          const revision = configRevision
+          void call('getOpenDesignState').then(fresh => {
+            const latest = store.getSnapshot()
+            const plans = latest.state?.codingPlans
+            if (active && configRevision === revision && plans?.opendesign?.retryAt === retryAt && fresh.codingPlans?.opendesign) {
+              store.set({ ...latest, state: { ...latest.state, codingPlans: { ...plans, opendesign: fresh.codingPlans.opendesign } } })
+            }
+          }).catch(() => {})
+        }
         // 热安装首屏可早于 Host RPC 注册；失败后按 2/4/8/.../60 秒恢复，只重试读取。
         const seconds = !state ? retrySeconds : cfg?.enabled || cfg?.dock ? cfg.refreshSeconds : 60
         if (!document.hidden && Date.now() - lastPoll >= (seconds || 60) * 1000) void reload()
@@ -1671,7 +1694,7 @@
       const loadPage = name => {
         if (!pages[name]) {
           const task = loadWithDeadline(() => require.async('./client.' + name + '.js'), rpcT()('pageLoadTimeout'))
-            .then(module => module.mount(ctx, store, resolveLocale, { formatMoneyUsd, displayCostOf, formatTokens, updateConfig: patch => api.updateConfig(patch) }))
+            .then(module => module.mount(ctx, store, resolveLocale, { formatMoneyUsd, displayCostOf, formatTokens, useRenderedDocuments: true, updateConfig: patch => api.updateConfig(patch) }))
             .catch(error => { if (pages[name] === task) delete pages[name]; throw error })
           pages[name] = task
         }
@@ -1687,6 +1710,12 @@
         loadCommandCode: () => loadPage('commandcode'),
         loadCommunity: () => loadPage('community'),
         loadPricing: () => loadPage('pricing'),
+        observeSidebarDocument(node) {
+          if (node?.ownerDocument && require.async) {
+            const doc = node.ownerDocument
+            void loadPage('sidebar-order').then(page => page.observeDocument?.(doc)).catch(() => {})
+          }
+        },
         loadDisplay: () => Promise.all([loadPage('display'), loadPage('sidebar-order')]).then(([view]) => view),
         loadCodex: () => loadPage('codex'),
         reload,
@@ -1814,7 +1843,6 @@
       }, CostSection))
       // 标题栏费用明细入口;输入区下方入口由会话费用行(DockLine)自身承载,整行可点击,不重复注册。
       slots.inject('conversation.session.header.actions', () => slots.register({ name: 'conversation.session.header.actions', id: 'cost-meter-statistics', order: 1, inject: injected }, SessionStatisticsButton))
-      slots.inject('conversation.chat.turnTail', () => slots.register({ name: 'conversation.chat.turnTail', id: 'cost-meter-turn', order: 10, select: e => e, inject: injected }, TurnCost))
       // 通用插槽注册去重:共享「失效旧注册→bump gen→注入→生成期护栏→记录 dispose→卸载清理」逻辑。
       const slotActive = () => ({ gen: 0, dispose: null })
       const registerSlot = (active, slotName, options, component, enabled = true) => {
@@ -1833,6 +1861,7 @@
 
       // Keep saved dock/header/off choices while sharing the clickable cost entry.
       const sessionActive = slotActive()
+      const turnActive = slotActive()
       const registerSession = position => {
         const name = position === 'header' ? 'conversation.session.header.actions' : 'conversation.composer.dock'
         registerSlot(sessionActive, name, { name, id: 'cost-meter', order: position === 'header' ? -5 : 5,
@@ -1840,7 +1869,7 @@
       }
       const footerActive = slotActive()
       const registerFooter = enabled => {
-        registerSlot(footerActive, 'sidebar.footer.action', { name: 'sidebar.footer.action', id: 'cost-meter', order: 0, inject: injected }, SidebarFooter, enabled)
+        registerSlot(footerActive, 'sidebar.footer.action', { name: 'sidebar.footer.action', id: 'cost-meter', order: 0, inject: injected }, SidebarFooterSlot, enabled)
       }
       const cornerActive = slotActive()
       const registerCorner = enabled => {
@@ -1900,6 +1929,7 @@
       const commandCodeCard = slotActive()
       let lastCommandCodeNs
       let lastPosition = null
+      let lastTurn = false
       let lastFooter = null
       let lastCorner = null
       let lastSectionLocale = null
@@ -1909,6 +1939,7 @@
         const state = store.getSnapshot().state
         if (state?.config?.sessionListCosts) void loadPage('session-list').catch(() => {})
         const position = state?.config?.position ?? 'dock'
+        const showTurn = !!state && state.config?.hideTurnCost !== true
         const showToday = state?.config?.sidebar !== false && state?.config?.hideTodayCost !== true
         const balanceDisplay = state?.config?.balance?.display ?? 'both'
         const showBalance = (balanceDisplay === 'sidebar' || balanceDisplay === 'both') && state?.config?.hideOfficialBalance !== true
@@ -1933,6 +1964,10 @@
         if (position !== lastPosition) {
           registerSession(position)
           lastPosition = position
+        }
+        if (showTurn !== lastTurn) {
+          registerSlot(turnActive, 'conversation.chat.turnTail', { name: 'conversation.chat.turnTail', id: 'cost-meter-turn', order: 10, select: e => e, inject: injected }, TurnCost, showTurn)
+          lastTurn = showTurn
         }
         if (footer !== lastFooter) {
           registerFooter(footer)

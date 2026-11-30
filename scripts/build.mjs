@@ -25,6 +25,24 @@ import { sidebarLogoGeometry } from './sidebar-logo-geometry.mjs'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
+// Archive updates can leave only the profile's Zod 3 installed. Both host entry
+// points use this pinned copy for RPC validation and session projections.
+const zodLicense = readFileSync(resolve(projectRoot, 'node_modules/zod/LICENSE'), 'utf8').trim().replace(/\r\n/g, '\n')
+await build({
+  entryPoints: [resolve(projectRoot, 'src/host-zod.js')],
+  outfile: resolve(projectRoot, 'lib/host-zod.js'),
+  bundle: true, platform: 'node', format: 'esm', minify: true, target: 'node20', legalComments: 'inline',
+  banner: { js: '// Generated from src/host-zod.js by scripts/build.mjs.\n/*!\n' + zodLicense + '\n*/' },
+})
+assert.ok(readFileSync(resolve(projectRoot, 'lib/host-zod.js')).length <= 262144, 'host Zod bundle exceeds DSH STORE bound')
+
+// Only routing metadata is needed before the first RPC. Keep wire types in
+// typert.host.js as the single source for validation and the public schema API.
+const { TYPERT } = await import('../lib/typert.host.js')
+const dispatchTable = JSON.stringify(TYPERT, (key, value) =>
+  value?.mode === 'strict' && typeof value.create === 'function' ? value.typeSymbol : value, 2)
+writeFileSync(resolve(projectRoot, 'lib/typert-dispatch.json'), dispatchTable + '\n')
+
 // Worker threads have no DSH module resolver. Ship their dependency graph in
 // one file, including the pure home-path helper, rather than importing host peers.
 await build({ entryPoints: [resolve(projectRoot, 'src/ledger-writer-worker.js')], outfile: resolve(projectRoot, 'lib/ledger-writer-worker.js'),
@@ -33,11 +51,10 @@ await build({ entryPoints: [resolve(projectRoot, 'src/ledger-writer-worker.js')]
 assert.ok(Buffer.byteLength(readFileSync(resolve(projectRoot, 'lib/ledger-writer-worker.js'))) <= 262144, 'ledger worker exceeds DSH STORE bound')
 
 // A single import installs the local proxy observer before loading price/UI
-// dependencies. Bundle its parser too, avoiding asynchronous dependency loading
-// while the host starts other plugins in parallel.
+// dependencies. Only a matching proxy launch loads the parser.
 await build({ entryPoints: [resolve(projectRoot, 'src/bootstrap.js')], outfile: resolve(projectRoot, 'lib/bootstrap.js'),
   bundle: true, platform: 'node', format: 'esm', external: ['./index.js'], minify: true, target: 'node20', legalComments: 'inline',
-  banner: { js: '// Generated from src/bootstrap.js by scripts/build.mjs; do not edit.\n/*! Bundles Acorn.\n' + readFileSync(resolve(projectRoot, 'node_modules/acorn/LICENSE'), 'utf8').replaceAll('\r\n', '\n') + '\n*/' } })
+  banner: { js: '// Generated from src/bootstrap.js by scripts/build.mjs; do not edit.' } })
 assert.ok(Buffer.byteLength(readFileSync(resolve(projectRoot, 'lib/bootstrap.js'))) <= 262144, 'bootstrap exceeds DSH STORE bound')
 
 const ORDERED_FRAGMENT = /^\d{2}-[a-z0-9-]*\.js$/
@@ -200,16 +217,21 @@ const result = await transform(withClientRegistration(src), {
 })
 // Separate the registration IIFE from any preceding script in a combined bundle.
 const header = '// Generated from src/client/*.js by node scripts/build.mjs; do not edit.\n;'
-const outPath = resolve(projectRoot, 'lib/client.js')
+const outPath = resolve(projectRoot, 'lib/client.ui.js')
 writeFileSync(outPath, header + result.code)
 // 字节口径与 test/verify.mjs 的门禁一致(UTF-8 字节而非 UTF-16 字符数,中文文案算多字节)。
 const bytes = Buffer.byteLength(header + result.code, 'utf8')
-console.log(`src/client/*.js (${fragments.length} fragments) -> lib/client.js ${bytes} bytes`)
+console.log(`src/client/*.js (${fragments.length} fragments) -> lib/client.ui.js ${bytes} bytes`)
 if (bytes > 262144) {
-  console.error(`✗ lib/client.js still exceeds 262144 bytes (${bytes})`)
+  console.error(`✗ lib/client.ui.js still exceeds 262144 bytes (${bytes})`)
   process.exit(1)
 }
-console.log('✓ lib/client.js within DSH STORE per-file bound (262144)')
+console.log('✓ lib/client.ui.js within DSH STORE per-file bound (262144)')
+
+// DSH's initial module graph downloads this entry with the host UI.
+const entry = readFileSync(resolve(projectRoot, 'src/client-entry.js'), 'utf8')
+const bootstrap = await transform(withClientRegistration(entry), { minify: true, target: 'es2022', charset: 'utf8' })
+writeFileSync(resolve(projectRoot, 'lib/client.js'), '// Generated from src/client-entry.js by scripts/build.mjs.\n;' + bootstrap.code)
 
 // DSH 0.2.0-rc.2 package-local chunks use the host's require.async contract.
 // Each on-demand screen has readable source and a bounded runtime asset.
@@ -217,7 +239,7 @@ for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'comm
   const input = chunk === 'plan-accounts' ? 'src/plan-settings/index.js'
     : chunk === 'plan-settings' ? 'src/plan-settings/legacy.js' : `src/${chunk}/index.js`
   let source = readFileSync(resolve(projectRoot, input), 'utf8')
-  if (['peak', 'display', 'pricing'].includes(chunk)) source = source.replace('factory: require => {', 'factory: require => {\n' + readFileSync(resolve(projectRoot, 'lib/peak-timezone.js'), 'utf8').replace(/^export /gm, '') + (chunk === 'peak' ? '' : readFileSync(resolve(projectRoot, 'src/peak/timezone-control.js'), 'utf8')))
+  if (['peak', 'display', 'pricing'].includes(chunk)) source = source.replace('factory: (require, defineStyles) => {', 'factory: (require, defineStyles) => {\n' + readFileSync(resolve(projectRoot, 'lib/peak-timezone.js'), 'utf8').replace(/^export /gm, '') + (chunk === 'peak' ? '' : readFileSync(resolve(projectRoot, 'src/peak/timezone-control.js'), 'utf8')))
   if (chunk === 'trae-quota') source = source.replace('/* TRAE_QUOTA_SOURCE */', () => readFileSync(resolve(projectRoot, 'lib/trae-quota.js'), 'utf8').replace(/^export /gm, ''))
   if (chunk === 'agy-quota') source = source.replace('/* AGY_POOL_SOURCE */', () => readFileSync(resolve(projectRoot, 'lib/agy-link-pool.js'), 'utf8').replace(/^export /gm, ''))
   if (chunk === 'subscriptions-quota' || chunk === 'codex') source = source.replace('/* SUBSCRIPTIONS_QUOTA_SOURCE */', () => readFileSync(resolve(projectRoot, 'lib/subscriptions-quota.js'), 'utf8').replace(/^export /gm, ''))

@@ -517,6 +517,7 @@
         pricesRev: typeof v.pricesRev === 'string' ? v.pricesRev : undefined,
         modelLabels: Object.fromEntries(Object.entries(v.modelLabels ?? {}).filter(([, label]) => typeof label === 'string')),
         commandCodeSettingsNs: v.commandCodeSettingsNs,
+        commandCodeKeyConfigured: typeof v.commandCodeKeyConfigured === 'boolean' ? v.commandCodeKeyConfigured : undefined,
         modelDirectory: v.modelDirectory,
         reconcile: v.reconcile == null ? undefined : { ok: v.reconcile.ok === true, message: typeof v.reconcile.message === 'string' ? v.reconcile.message : '',
           ...(typeof v.reconcile.searchMessage === 'string' ? { searchMessage: v.reconcile.searchMessage, balanceMessage: String(v.reconcile.balanceMessage ?? '') } : {}) },
@@ -608,7 +609,7 @@
           }))],
           result: strictCodec('CostState', stateCodec),
         },
-        ...['getState', 'getLocalState'].map(method => ({ method, result: strictCodec('CostState', stateCodec) })),
+        ...['getState', 'getLocalState', 'getOpenDesignState'].map(method => ({ method, result: strictCodec('CostState', stateCodec) })),
         {
           method: 'billingStorage',
           parameters: [rpcParam('options', 'BillingStorageOptions', billingStorageOptionsCodec)],
@@ -1841,7 +1842,12 @@
       }
       return out
     }
+    function useSessionReady(props) {
+      const phase = props.useSession?.(session => session?.openState)
+      return phase == null || phase === 'open'
+    }
     function useSessionUsage(props) {
+      const ready = useSessionReady(props)
       const projection = props.useProjection ? props.useProjection('costUsage') : undefined
       const state = props.useCost?.(s => s)?.state
       const config = state?.config
@@ -1851,7 +1857,7 @@
       // Subscribe to billing values, never to that object's identity.
       const projectionRevision = ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'calls', 'cost', 'apiCost'].map(key => projection?.[key] ?? '').join(':')
       useEffect(() => {
-        if (!props.sessionId || !props.api?.getSessionCost) return
+        if (!ready || !props.sessionId || !props.api?.getSessionCost) return
         let active = true, pending = false
         const refresh = async () => {
           if (pending || (typeof document !== 'undefined' && document.hidden)) return
@@ -1871,7 +1877,7 @@
         const onVisible = () => { if (!document.hidden) void refresh() }
         if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onVisible)
         return () => { active = false; if (timer !== null) clearInterval(timer); if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisible) }
-      }, [props.sessionId, state?.meta?.now, projectionRevision, config?.includeSubagentCost])
+      }, [ready, props.sessionId, state?.meta?.now, projectionRevision, config?.includeSubagentCost])
       const current = snapshot && snapshot.id === props.sessionId && snapshot.include === (config?.includeSubagentCost === true) ? snapshot : null
       const saved = current?.value
       return { usage: mergeSessionUsage(projection, saved, config?.includeSubagentCost || saved && saved.subagentCount > 0, config), config,
@@ -1911,17 +1917,32 @@
       const config = props.useCost?.(s => s)?.state?.config
       const [value, setValue] = useState(null)
       const [error, setError] = useState('')
+      const details = useRef(null)
       const start = props.turn?.start?.seq, end = props.turn?.end?.seq
       const sessionId = props.sessionId
-      const pricingKey = JSON.stringify([config?.prices, config?.priceOverrides, config?.priceMatch, config?.planBilling, config?.codingPlans, config?.goQuota?.enabled, config?.peakEnabled, config?.peakEffectiveAt, config?.peakWindows, config?.peakHolidays, config?.exchangeRate])
+      const ready = useSessionReady(props)
+      const pricingKey = ready ? turnPricingKey(config) : null
       useEffect(() => {
         let active = true
         setValue(null); setError('')
-        if (config?.hideTurnCost || !sessionId || start == null || end == null) return
-        props.api.getTurnCost(sessionId, start, end).then(v => { if (active) setValue(v) }, e => { if (active) setError(String(e.message ?? e)) })
-        return () => { active = false }
-      }, [sessionId, start, end, pricingKey, config?.hideTurnCost])
-      if (!config || config.hideTurnCost || start == null || end == null) return null
+        if (pricingKey === null || !sessionId || start == null || end == null) return
+        const read = () => props.api.getTurnCost(sessionId, start, end).then(v => {
+          if (active) setValue(v)
+        }, e => { if (active) setError(String(e.message ?? e)) })
+        // Desktop restores many turn slots together. Only read history for a visible summary.
+        let observer
+        if (typeof IntersectionObserver === 'function' && details.current) {
+          observer = new IntersectionObserver(entries => {
+            if (!active || !observer || !entries.some(entry => entry.isIntersecting)) return
+            observer.disconnect()
+            observer = null
+            void read()
+          })
+          observer.observe(details.current)
+        } else void read()
+        return () => { active = false; observer?.disconnect() }
+      }, [sessionId, start, end, pricingKey])
+      if (pricingKey === null || start == null || end == null) return null
       const en = resolveLocale(config) === 'en'
       const names = en ? { input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write', reasoning: 'Reasoning' } : { input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', reasoning: '推理' }
       const money = n => {
@@ -1936,7 +1957,7 @@
       const rowView = (row, i) => el('div', { key: i, style: { marginBottom: 4, overflowWrap: 'anywhere' } },
         prettyProviderKey(row.provider + ':' + row.model) + ' · ' + (names[row.bucket] || (row.bucket === 'fetchRequests' ? (en ? 'Fetch requests' : '抓取请求') : (en ? 'Search requests' : '搜索请求'))) + (row.plan ? ' (Plan)' : '') + ': ' + (row.requests ? row.requests + (en ? ' requests' : ' 次') : row.tokens.toLocaleString()) + ' × ' + (row.priced ? unitPrice(row.rate) : '?') + (row.requests ? ' ≈ ' : ' / 1,000,000 ≈ ') + (row.priced ? money(row.cost) : '?'),
         !row.priced ? (en ? ' (price unavailable)' : '（未配置价格）') : row.bucket === 'reasoning' && row.rate === 0 ? (en ? ' (no separate charge)' : '（不单独收费）') : '')
-      return el('details', { className: 'cm-note', style: { fontSize: 12, marginTop: 6 } },
+      return el('details', { ref: details, className: 'cm-note', style: { fontSize: 12, marginTop: 6 } },
         el('summary', { style: { cursor: 'pointer' }, title: en ? 'Calls in this session and turn. Find team and subagent totals in session billing details.' : '本轮费用按当前会话的调用估算。团队和子代理费用见会话账单明细。' }, en ? 'Turn cost' : '本轮费用', value?.found ? ' ≈ ' + money(displayCostOf(value, config)) + (value.rows.some(r => !r.priced) ? (en ? ' + unpriced usage' : ' + 未定价用量') : '') : value?.inherited ? (en ? ' · inherited history' : ' · 继承历史') : error ? ' ⚠' : ''),
         error ? el('div', { role: 'alert' }, error) : !value ? (en ? 'Loading…' : '加载中…') : !value.found ? value.inherited ? (en ? 'Inherited usage is not billed again in this conversation.' : '继承的历史用量不在本会话重复计费。') : (en ? 'Complete usage records unavailable' : '没有完整用量记录') :
           el(Fragment, null, el('p', null, en ? 'Estimated from this session’s calls in this turn, at rates per 1M tokens. Team calls are listed in session billing details.' : '按当前会话本轮的调用估算，单价单位为每百万 Token。团队成员的调用列在会话账单明细中。'),
@@ -2668,6 +2689,7 @@
       useEffect(() => {
         const card = cardRef.current
         if (!card) return
+        const view = card.ownerDocument?.defaultView ?? window
         try {
           if (typeof card.showPopover === 'function') card.showPopover()
           else card.removeAttribute('popover')
@@ -2690,15 +2712,17 @@
           if (button && !button.disabled) actionsRef.current[button.dataset.cmAction]?.()
         }
         const listeners = [['pointerdown', down], ['pointerup', up], ['pointercancel', up], ['touchstart', down], ['click', click]]
-        for (const [type, handler] of listeners) window.addEventListener?.(type, handler, { capture: true, passive: true })
+        for (const [type, handler] of listeners) view.addEventListener?.(type, handler, { capture: true, passive: true })
         return () => {
-          for (const [type, handler] of listeners) window.removeEventListener?.(type, handler, true)
+          for (const [type, handler] of listeners) view.removeEventListener?.(type, handler, true)
           try { card.hidePopover() } catch (_) {}
         }
       }, [])
-      const { actions, children, ...attributes } = props
+      const { actions, children, useDocumentPortal, ...attributes } = props
+      const Portal = useDocumentPortal?.()
       const card = el('div', { ...attributes, ref: cardRef, popover: 'manual' }, children)
       let portal; try { portal = require('react-dom')?.createPortal } catch {}
+      if (Portal) return el(Portal, null, card)
       return typeof portal === 'function' ? portal(card, document.body) : card
     }
 
@@ -4013,33 +4037,6 @@
       return target
     }
 
-    function isMobileSidebarLayout() {
-      const pocket = typeof document !== 'undefined' ? document.body?.getAttribute?.('data-dsh-pocket-layout') : null
-      if (pocket === 'desktop') return false
-      if (pocket === 'mobile') return true
-      return typeof window !== 'undefined' && window.matchMedia?.('(max-width:1023px), (pointer:coarse)')?.matches === true
-    }
-
-    function useMobileSidebarLayout() {
-      const [mobile, setMobile] = useState(isMobileSidebarLayout)
-      useEffect(() => {
-        const media = typeof window !== 'undefined' ? window.matchMedia?.('(max-width:1023px), (pointer:coarse)') : null
-        const update = () => setMobile(isMobileSidebarLayout())
-        if (media?.addEventListener) media.addEventListener('change', update)
-        else media?.addListener?.(update)
-        const MO = typeof MutationObserver === 'function' ? MutationObserver : null
-        const observer = MO && typeof document !== 'undefined' && document.body ? new MO(update) : null
-        observer?.observe(document.body, { attributes: true, attributeFilter: ['data-dsh-pocket-layout'] })
-        update()
-        return () => {
-          if (media?.removeEventListener) media.removeEventListener('change', update)
-          else media?.removeListener?.(update)
-          observer?.disconnect()
-        }
-      }, [])
-      return mobile
-    }
-
     let footerChipPage
     const loadFooterChip = () => footerChipPage ??= require.async('./client.footer-chip.js').then(module => module.mount({ WalletIcon, gatewayLabels: GATEWAY_PROVIDER_LABELS })).catch(error => { footerChipPage = null; throw error })
 
@@ -4047,9 +4044,16 @@
     const visibleSessionId = list => list.byId?.[list.current]?.retainedBy?.mainView > 0 ? list.current
       : Object.values(list.byId ?? {}).find(row => row?.retainedBy?.mainView > 0)?.id ?? list.current
 
+    function SidebarFooterSlot(props) {
+      return el(props.useMediaQuery ? ResponsiveSidebarFooter : SidebarFooter, props)
+    }
+    function ResponsiveSidebarFooter(props) {
+      const matches = props.useMediaQuery('(max-width:1023px), (pointer:coarse)')
+      return el(SidebarFooter, { ...props, matches })
+    }
     function SidebarFooter(props) {
       const botTarget = useBotFooterTarget()
-      const mobile = useMobileSidebarLayout()
+      const mobile = useMobileSidebarLayout(props.matches)
       const costStore = props.useCost ? props.useCost(s => s) : undefined
       useCodexQuota(costStore?.state?.config?.codexQuotaEnabled === true && costStore?.state?.config?.codexQuotaSidebar !== false, costStore?.state?.config?.codexQuotaSource)
       // 侧边栏页脚非会话作用域插槽:useProjection 在部分宿主/页面可能不可用或
@@ -4073,23 +4077,25 @@
       if (botTarget) {
         let portal
         try { portal = require('react-dom')?.createPortal } catch {}
-        if (portal) return portal(renderSidebarFooter(state, true, props.api, false, sp, false, false, session), botTarget)
+        if (portal) return portal(renderSidebarFooter(state, true, props.api, false, sp, false, false, session, undefined, mobile), botTarget)
       }
       const simple = state.config?.sidebarSimple === true
       const entryMode = !simple && state.config?.sidebarStyle === 'entry'
       const explicitIcons = !simple && state.config?.sidebarStyle === 'icons'
-      const fallback = renderSidebarFooter(state, !!props.wide, props.api, false, sp, false, entryMode, session)
+      const fallback = renderSidebarFooter(state, !!props.wide, props.api, false, sp, false, entryMode, session, undefined, mobile)
       if (fallback && (entryMode || (mobile && !explicitIcons))) {
         return el(BillingStatistics, {
           load: loadFooterChip,
           quiet: true,
           entryMode,
+          useDocumentPortal: props.useDocumentPortal,
+          observeSidebarDocument: props.api?.observeSidebarDocument,
           mobile,
           wide: !!props.wide,
           label: makeT(resolveLocale(state.config))('sidebarChip'),
           locale: resolveLocale(state.config),
           magpieOverview: state.config.sidebarMagpieOverview,
-          renderCard: (cardWide, filterGateways) => renderSidebarFooter(state, cardWide, props.api, false, sp, false, true, session, filterGateways),
+          renderCard: (cardWide, filterGateways) => renderSidebarFooter(state, cardWide, props.api, false, sp, false, true, session, filterGateways, mobile),
           fallback,
         })
       }
@@ -4097,7 +4103,7 @@
     }
 
     // Shared presentation only: no store, projection or quota subscription.
-    function renderSidebarFooter(state, wide, api, preview = false, provider, examples = preview, bare = false, session, filterGateways) {
+    function renderSidebarFooter(state, wide, api, preview = false, provider, examples = preview, bare = false, session, filterGateways, mobileLayout) {
       const config = peakConfigForState(state)
       const t = makeT(resolveLocale(config))
       const showBalance = (config.balance?.display === 'sidebar' || config.balance?.display === 'both')
@@ -4203,6 +4209,6 @@
         const rank = node => { const index = order.indexOf(node.key); return index < 0 ? 999 : index }
         nodes.sort((a, b) => rank(a) - rank(b))
       }
-      const showIcons = !simple && config.sidebarStyle === 'icons' && (wide || (!preview && isMobileSidebarLayout()))
-      return el('div', { ...(!preview && !bare ? { 'data-cm-sidebar-card': '' } : {}), ...(simple ? { tabIndex: 0, role: 'region', 'aria-label': t('sidebarSimple') } : {}), className: 'cm-footer-stack' + (config.sidebarTodayBalanceInline ? ' same-line' : '') + (wide ? '' : ' rail') + (compactWide ? ' compact' : '') + (simple ? ' simple' : config.sidebarStyle === 'summary' && wide ? ' summary' : '') + (config.sidebarTextOnly ? ' text-only' : '') }, ...(showIcons ? [el(BillingStatistics, { load: loadSidebarIcons, state: { ...state, config }, preview, nodes, fallback: nodes })] : nodes))
+      const showIcons = !simple && config.sidebarStyle === 'icons' && (wide || (!preview && (mobileLayout ?? isMobileSidebarLayout())))
+      return el('div', { ref: api?.observeSidebarDocument, 'data-cm-follow-skin': config.followSkinTransparency ? '' : undefined, ...(!preview && !bare ? { 'data-cm-sidebar-card': '' } : {}), ...(simple ? { tabIndex: 0, role: 'region', 'aria-label': t('sidebarSimple') } : {}), className: 'cm-footer-stack' + (config.sidebarTodayBalanceInline ? ' same-line' : '') + (wide ? '' : ' rail') + (compactWide ? ' compact' : '') + (simple ? ' simple' : config.sidebarStyle === 'summary' && wide ? ' summary' : '') + (config.sidebarTextOnly ? ' text-only' : '') }, ...(showIcons ? [el(BillingStatistics, { load: loadSidebarIcons, state: { ...state, config }, preview, nodes, fallback: nodes })] : nodes))
     }
