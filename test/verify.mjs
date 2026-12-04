@@ -9,6 +9,7 @@ import './ledger-lock-recovery.mjs'
 // This service fixture owns startup timers and must not overlap slow static imports.
 import './context-costs.mjs'
 import './clinepass-quota.mjs'
+import './ollama-cloud-quota.mjs'
 import './anthropic-quota-display.mjs'
 import './opendesign-cookie.mjs'
 import './statistics-timeout.mjs'
@@ -1136,6 +1137,7 @@ const officialHosts = {
   openrouter: ['openrouter.ai'],
   siliconflow: ['api.siliconflow.cn'],
   commandcode: ['api.commandcode.ai'],
+  'ollama-cloud': ['ollama.com'],
   clinepass: ['api.cline.bot'],
   scnet: [],
   volcengine: ['open.volcengineapi.com'],
@@ -1462,9 +1464,9 @@ assert.deepEqual(CODING_PLAN_PROVIDERS.scnet.credentialEnvs, [], 'scnet 不需�
   assert.ok(clientSource.includes("useClickRefresh(api ? () => api.refreshCodingPlan('minimax') : null)"), 'MiniMax 图框接 refreshCodingPlan(minimax)')
   // 上游 v1.9.x 起签名多出 provider 形参,故用宽松匹配抓函数体与调用点。
   const footerSource = clientSource.match(/function renderSidebarFooter\([^)]*\) \{([\s\S]*?)\n    \}/)?.[0] ?? ''
-  // fork:宽栏首个节点是今日费用/官方余额/峰谷条合并卡 TodayBalanceCard,它同样透传 api,
-  // 故比上游多一处(六类图框 + 合并卡 = 7)。
-  assert.equal((footerSource.match(/api: api/g) ?? []).length, 7, '共享侧栏六类图框 + fork 合并卡透传 api')
+  // 上游 v1.9.x 把自定义余额改成「每条可见余额一个节点」,自定义框/行合并为一处;
+  // fork 的今日/余额合并卡多透传一处,故净额为 6(合并卡 + 余额框 + 余额行 + 自定义 + MiniMax + 通用套餐)。
+  assert.equal((footerSource.match(/api: api/g) ?? []).length, 6, '共享侧栏图框 + fork 合并卡透传 api')
   assert.ok(footerSource.includes("el(CodexPlanBox, { key: 'codex', state, wide, api, preview })") && clientSource.includes('renderSidebarFooter(state, !!props.wide, props.api, false'), '实际侧栏传入 api，预览显式禁用查询')
   // 可点击语义与视觉反馈:a11y(role/tabIndex/aria-busy/键盘)、CSS(cursor/hover/busy 呼吸)。
   assert.ok(clientSource.includes('const clickableRefreshProps = (busy, run) => ({'), '可点击属性 helper 存在')
@@ -5828,7 +5830,7 @@ console.log('[ok] OpenRouter/SiliconFlow/CommandCode 解析器与白名单通过
   assert.ok(client79.includes('function CustomBalanceEntryPanel('), '设置页逐条编辑组件存在')
   const quotaSection = readFileSync(new URL('../src/plan-settings/quota-section.js', import.meta.url), 'utf8')
   assert.ok(quotaSection.includes("t('customBalanceAdd')") && client79.includes("t('quotaRemove')"), '添加/删除条目按钮接线(双语)')
-  assert.ok(client79.includes('function visibleCustomEntries(state, config)'), '侧边栏可见条目统一判定 helper 存在')
+  assert.ok(client79.includes('function visibleCustomEntries(state, config, only)'), '侧边栏可见条目统一判定 helper 存在')
   assert.ok(client79.includes('api.refreshCustomBalance(index)'), '侧边栏逐条按 index 刷新')
   assert.ok(client79.includes('const visibleCustom = visibleCustomEntries(state, config)'), 'SidebarFooter 用可见条目集门控')
   assert.ok(client79.includes('costMeter.refreshCustomBalance(index)'), 'RPC 层透传 index 参数')
@@ -6995,6 +6997,7 @@ await import('./custom-balance-ui.mjs')
 await import('./custom-balance-host.mjs')
 await import('./openai-credits.mjs')
 await import('./custom-balance-post.mjs')
+await import('./custom-balance-relogin.mjs')
 await import('./balance-display-currency.mjs')
 await import('./balance-currency-display.mjs')
 await import('./settings-regressions.mjs')

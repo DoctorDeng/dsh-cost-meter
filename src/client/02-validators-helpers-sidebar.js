@@ -114,6 +114,7 @@
     function parseConfig(v, path) {
     const parseCustomEntry = e => (e == null ? undefined : {
       ...(['aliyun', 'tokenrhythm', 'openai-credits', 'fireworks', 'manual-quota'].includes(e.adapter) ? { adapter: e.adapter } : {}),
+      ...(e.settingsHidden === true ? { settingsHidden: true } : {}),
       ...(e.quotaReading ? { quotaReading: e.quotaReading } : {}),
       ...(e.adapter === 'openai-credits' ? { grantAmount: num0(e.grantAmount), grantStart: e.grantStart ?? '', grantExpiry: e.grantExpiry ?? '' } : {}),
       enabled: e.enabled === true,
@@ -129,6 +130,7 @@
       extract: e.extract && typeof e.extract === 'object' ? e.extract : {},
       ...(Array.isArray(e?.channels) ? { channels: e.channels.filter(id => typeof id === 'string') } : {}),
       allowedHosts: Array.isArray(e?.allowedHosts) ? e.allowedHosts.filter(h => typeof h === 'string') : [],
+      ...(e?.relogin ? { relogin: e.relogin } : {}),
     })
       needObject(v, path)
       const models = {}
@@ -147,6 +149,7 @@
         hideOfficialBalance: v.hideOfficialBalance === true,
         translateGatewayQuotaLabels: v.translateGatewayQuotaLabels !== false,
         hideCustomBalance: v.hideCustomBalance === true,
+        turnCostPlacement: v.turnCostPlacement === 'actions' ? 'actions' : 'turnTail',
         hideTodayCost: v.hideTodayCost === true,
         sessionListCostPeriod: v.sessionListCostPeriod === 'today' ? 'today' : 'total',
         modelStatistics: v.modelStatistics ?? {},
@@ -220,6 +223,7 @@
                 enabled: e.enabled === true, localAccounts: e.localAccounts, showAccountQuotas: e.showAccountQuotas,
                 display: e.display === 'sidebar' || e.display === 'both' || e.display === 'off' ? e.display : 'settings',
                 ...(typeof e.sidebarAfterSuccess === 'boolean' ? { sidebarAfterSuccess: e.sidebarAfterSuccess } : {}),
+                ...(e.settingsHidden === true ? { settingsHidden: true } : {}),
                 ...(typeof e.showInComposer === 'boolean' ? { showInComposer: e.showInComposer } : {}),
                 refreshMinutes: typeof e.refreshMinutes === 'number' && Number.isFinite(e.refreshMinutes) ? e.refreshMinutes : 15,
                 apiKey: typeof e.apiKey === 'string' ? e.apiKey : '',
@@ -277,6 +281,7 @@
         },
         goQuota: {
           enabled: v.goQuota?.enabled !== false,
+          ...(v.goQuota?.settingsHidden === true ? { settingsHidden: true } : {}),
           ...(typeof v.goQuota?.showInComposer === 'boolean' ? { showInComposer: v.goQuota.showInComposer } : {}),
           display: oneOf(v.goQuota?.display, ['sidebar', 'settings', 'off'], 'both'),
           refreshMinutes: typeof v.goQuota?.refreshMinutes === 'number' && Number.isFinite(v.goQuota.refreshMinutes) ? v.goQuota.refreshMinutes : 15,
@@ -294,6 +299,7 @@
             type: oneOf(x.type, ['agy-link', 'subscriptions', 'antigravity-manager', 'magpie'], 'cliproxyapi'),
             label: typeof x.label === 'string' ? x.label.slice(0, 80) : '',
             baseURL: typeof x.baseURL === 'string' ? x.baseURL : '',
+            ...(x.settingsHidden === true ? { settingsHidden: true } : {}),
             enabled: x.enabled !== false,
             display: oneOf(x.display, ['sidebar', 'settings', 'off'], 'both'),
             refreshMinutes: typeof x.refreshMinutes === 'number' && Number.isFinite(x.refreshMinutes) ? Math.min(1440, Math.max(1, Math.floor(x.refreshMinutes))) : 15,
@@ -669,6 +675,7 @@
           // 不带参数(等价全量刷新);codec 与 providerCodec 同为本地 parse 形态。
           parameters: [rpcParam('index', 'CustomBalanceIndex', indexCodec, true)],
           },
+        { method: 'loginCustomBalance', parameters: [rpcParam('index', 'CustomBalanceIndex', indexCodec, true)] },
         {
           method: 'refreshCodingPlan',
           parameters: [rpcParam('provider', 'CodingPlanProvider', providerCodec)],
@@ -769,7 +776,11 @@
       if (!result?.entry) return result
       const table = prices?.providers?.[provider] ?? (['deepseek-official', 'deepseek-account', ''].includes(provider) ? prices?.providers?.deepseek : undefined)
       const entry = { ...peakScheduleSettings(table), ...result.entry }
-      return { ...result, entry, billingMode: (entry.peak || entry.offPeak) && Object.keys(peakScheduleSettings(entry)).length && entry.billingMode !== 'flat' ? 'deepseek-peak' : result.billingMode }
+      // Desktop account price tables can contain both rates without a billingMode.
+      const inheritDeepSeek = entry.billingMode === undefined && ['', 'deepseek', 'deepseek-account', 'deepseek-official'].includes(provider)
+      const hasSchedule = peakScheduleKeys.some(key => entry[key] !== undefined)
+      const usePeakRates = (entry.peak || entry.offPeak) && entry.billingMode !== 'flat' && (inheritDeepSeek || hasSchedule)
+      return { ...result, entry, billingMode: usePeakRates ? 'deepseek-peak' : result.billingMode }
     }
     function configuredPeakAt(entry, atMs, peak) {
       const explicit = entry.peakWindows !== undefined || entry.peakHolidays !== undefined || ['daily', 'utc-weekdays', 'deepseek'].includes(entry.peakSchedule)
@@ -1393,7 +1404,7 @@
       mimo: ['mimo', 'xiaomimimo', 'mimo-token-plan', 'xiaomi-token-plan', 'xiaomi-token-plan-cn', 'xiaomi-token-plan-sgp', 'xiaomi-token-plan-ams'],
       factory: ['factory', 'droid', 'factory-a', 'factory-g', 'factory-o'],
     }
-    const PLAN_PROVIDER_IDS_LOCAL = ['opendesign', 'anthropic', 'zai', 'minimax', 'kimi', 'openrouter', 'siliconflow', 'commandcode', 'clinepass', 'scnet', 'volcengine', 'qwen', 'mimo', 'factory', 'go', 'codex', 'volcengine-agent', 'tencent-coding', 'tencent-token', 'baidu-coding', 'workbuddy', 'trae', 'antigravity', 'stepfun']
+    const PLAN_PROVIDER_IDS_LOCAL = ['opendesign', 'anthropic', 'zai', 'minimax', 'kimi', 'openrouter', 'siliconflow', 'commandcode', 'ollama-cloud', 'clinepass', 'scnet', 'volcengine', 'qwen', 'mimo', 'factory', 'go', 'codex', 'volcengine-agent', 'tencent-coding', 'tencent-token', 'baidu-coding', 'workbuddy', 'trae', 'antigravity', 'stepfun']
     const PLAN_NAME_HINTS_LOCAL = {
       opendesign: 'opendesign|open[._-]?design',
       codex: 'codex|chatgpt', 'baidu-coding': 'baidu|qianfan|百度|千帆',
@@ -1682,7 +1693,7 @@
      *
      * 注意:本组件在 return 之前无条件调用全部 Hook(项目有 Hook 顺序门禁扫描)。
      */
-    function CredentialField({ target, configured, source, t, api, placeholder, disabled }) {
+    function CredentialField({ target, configured, source, t, api, placeholder, disabled, hideHint }) {
       const [hasValue, setHasValue] = useState(false)
       const [editing, setEditing] = useState(false)
       const [busy, setBusy] = useState(false)
@@ -1768,7 +1779,7 @@
           configured === true
             ? t('credentialConfiguredOf', { source: typeof source === 'string' && source.length > 0 ? source : 'unknown' })
             : t('credentialNotConfigured')),
-        el('span', { className: 'cm-hint' }, t('credentialInputHint')),
+        hideHint === true ? null : el('span', { className: 'cm-hint' }, t('credentialInputHint')),
         cmMsg(msg))
     }
 
@@ -1914,62 +1925,6 @@
         .map(([id, row]) => prettyProviderKey(id) + ' ' + formatMoneyUsd(displayCostOf(row, { ...config, showTotalWithPlan: true }), config)).join('; ')
     }
 
-    function TurnCost(props) {
-      const config = props.useCost?.(s => s)?.state?.config
-      const [value, setValue] = useState(null)
-      const [error, setError] = useState('')
-      const details = useRef(null)
-      const start = props.turn?.start?.seq, end = props.turn?.end?.seq
-      const sessionId = props.sessionId
-      const ready = useSessionReady(props)
-      const pricingKey = ready ? turnPricingKey(config) : null
-      useEffect(() => {
-        let active = true
-        setValue(null); setError('')
-        if (pricingKey === null || !sessionId || start == null || end == null) return
-        const read = () => props.api.getTurnCost(sessionId, start, end).then(v => {
-          if (active) setValue(v)
-        }, e => { if (active) setError(String(e.message ?? e)) })
-        // Desktop restores many turn slots together. Only read history for a visible summary.
-        let observer
-        if (typeof IntersectionObserver === 'function' && details.current) {
-          observer = new IntersectionObserver(entries => {
-            if (!active || !observer || !entries.some(entry => entry.isIntersecting)) return
-            observer.disconnect()
-            observer = null
-            void read()
-          })
-          observer.observe(details.current)
-        } else void read()
-        return () => { active = false; observer?.disconnect() }
-      }, [sessionId, start, end, pricingKey])
-      if (pricingKey === null || start == null || end == null) return null
-      const en = resolveLocale(config) === 'en'
-      const names = en ? { input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write', reasoning: 'Reasoning' } : { input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', reasoning: '推理' }
-      const money = n => {
-        const rate = Number(config.exchangeRate), value = n * (Number.isFinite(rate) && rate > 0 ? rate : 1)
-        const decimals = config.decimals ?? 2
-        // Preserve the existing tiny-charge visibility without forcing ordinary
-        // amounts to eight decimals. The shared formatter already adds two places.
-        return formatMoneyUsd(n, value > 0 && value < 10 ** -(decimals + 2) ? { ...config, decimals: Math.max(8, decimals) } : config)
-      }
-      const unitPrice = n => formatMoneyUsd(n, { ...config, decimals: Math.max(8, config.decimals ?? 2) })
-      const kinds = en ? { model: 'Model call', compaction: 'Context compaction', search: 'Native search', fetch: 'Web fetch' } : { model: '模型调用', compaction: '上下文压缩', search: '原生搜索', fetch: '网页抓取' }
-      const rowView = (row, i) => el('div', { key: i, style: { marginBottom: 4, overflowWrap: 'anywhere' } },
-        prettyProviderKey(row.provider + ':' + row.model) + ' · ' + (names[row.bucket] || (row.bucket === 'fetchRequests' ? (en ? 'Fetch requests' : '抓取请求') : (en ? 'Search requests' : '搜索请求'))) + (row.plan ? ' (Plan)' : '') + ': ' + (row.requests ? row.requests + (en ? ' requests' : ' 次') : row.tokens.toLocaleString()) + ' × ' + (row.priced ? unitPrice(row.rate) : '?') + (row.requests ? ' ≈ ' : ' / 1,000,000 ≈ ') + (row.priced ? money(row.cost) : '?'),
-        !row.priced ? (en ? ' (price unavailable)' : '（未配置价格）') : row.bucket === 'reasoning' && row.rate === 0 ? (en ? ' (no separate charge)' : '（不单独收费）') : '')
-      return el('details', { ref: details, className: 'cm-note', style: { fontSize: 12, marginTop: 6 } },
-        el('summary', { style: { cursor: 'pointer' }, title: en ? 'Calls in this session and turn. Find team and subagent totals in session billing details.' : '本轮费用按当前会话的调用估算。团队和子代理费用见会话账单明细。' }, en ? 'Turn cost' : '本轮费用', value?.found ? ' ≈ ' + money(displayCostOf(value, config)) + (value.rows.some(r => !r.priced) ? (en ? ' + unpriced usage' : ' + 未定价用量') : '') : value?.inherited ? (en ? ' · inherited history' : ' · 继承历史') : error ? ' ⚠' : ''),
-        error ? el('div', { role: 'alert' }, error) : !value ? (en ? 'Loading…' : '加载中…') : !value.found ? value.inherited ? (en ? 'Inherited usage is not billed again in this conversation.' : '继承的历史用量不在本会话重复计费。') : (en ? 'Complete usage records unavailable' : '没有完整用量记录') :
-          el(Fragment, null, el('p', null, en ? 'Estimated from this session’s calls in this turn, at rates per 1M tokens. Team calls are listed in session billing details.' : '按当前会话本轮的调用估算，单价单位为每百万 Token。团队成员的调用列在会话账单明细中。'),
-            el('p', null, 'API ≈ ' + money(displayCostOf(value, { ...config, showTotalWithPlan: false })) + ' · Plan ≈ ' + money(displayCostOf(value, { ...config, showTotalWithPlan: true }) - displayCostOf(value, { ...config, showTotalWithPlan: false })) + (en ? ' (equivalent)' : '（等值）')),
-            value.rows.map(rowView),
-            el('details', null, el('summary', { style: { cursor: 'pointer' } }, (en ? 'Individual calls' : '逐次调用明细') + ' (' + value.calls.length + ')'),
-              value.calls.map((call, i) => el('details', { key: i, style: { margin: '6px 0' } },
-                el('summary', { title: call.provider + ':' + call.model, style: { cursor: 'pointer', overflowWrap: 'anywhere' } }, '#' + (i + 1) + ' ' + kinds[call.kind] + ' · ' + prettyProviderKey(call.provider + ':' + call.model) + ' · ' + new Date(call.atMs).toLocaleTimeString() + ' · ' + (call.plan ? 'Plan ' : 'API ') + (call.priced ? '≈ ' + money(call.cost) : (en ? 'price unavailable' : '未配置价格')) + (call.longContext ? (en ? ' · long context' : ' · 长上下文价格') : '')),
-                call.metering ? el('p', null, 'billion-context · ' + call.metering.upstream + (call.metering.attempt > 1 ? (en ? ' · Retry ' : ' · 重试 ') + call.metering.attempt : '') + (!call.metering.complete ? (en ? ' · partial usage' : ' · 用量回执不完整') : '')) : null,
-                call.rows.map(rowView))))))
-    }
 
     /**
      * 输入区下方的会话费用入口:沿用官方 StatsPills 的按钮样式,货币符号紧随金额标签、位于数值前。
@@ -2411,7 +2366,7 @@
     // 多配置形态(v1.7.0,issue #79):Box/Row 逐条渲染。可见条目 = 配置数组中
     // enabled 且 display 允许侧边栏的条目;快照缺失(未查询/查询失败)按各自状态
     // 渲染。旧宿主快照(无 customBalances)由 parseConfig 回落单条包装,行为不变。
-    function visibleCustomEntries(state, config) {
+    function visibleCustomEntries(state, config, only) {
       if (config?.hideCustomBalance === true) return []
       const entries = config?.customBalances ?? []
       const snapshots = Array.isArray(state?.customBalances) ? state.customBalances : []
@@ -2429,14 +2384,14 @@
         && state?.customBalance?.status && state.customBalance.status !== 'off') {
         out.push({ index: null, entry: config.customBalance, snapshot: state.customBalance })
       }
-      return out
+      return only === undefined ? out : out.filter(row => row.index === only)
     }
 
     function CustomBalanceBox(props) {
-      const { state, wide, api } = props
+      const { state, wide, api, only } = props
       const config = state.config
       const t = makeT(resolveLocale(config))
-      const visible = visibleCustomEntries(state, config)
+      const visible = visibleCustomEntries(state, config, only)
       if (visible.length === 0) return null
       return el(Fragment, null, visible.map(({ index, entry, snapshot }) =>
         el(['tokenrhythm', 'openai-credits'].includes(entry.adapter) ? CustomBalanceEntryRow : CustomBalanceEntryBox, { key: 'cb-' + index, state, wide, api, t, index, entry, snapshot })))
@@ -2457,10 +2412,10 @@
     }
 
     function CustomBalanceRowContent(props) {
-      const { state, wide, api } = props
+      const { state, wide, api, only } = props
       const config = state.config
       const t = makeT(resolveLocale(config))
-      const visible = visibleCustomEntries(state, config)
+      const visible = visibleCustomEntries(state, config, only)
       if (visible.length === 0) return null
       return el(Fragment, null, visible.map(({ index, entry, snapshot }) =>
         el(CustomBalanceEntryRow, { key: 'cbr-' + index, state, wide, api, t, index, entry, snapshot })))
@@ -2605,21 +2560,12 @@
       const inPeak = isPeakHour(atMs, undefined, windows, holidays)
       return { inPeak, weekend: false, prevAtMs: prev.at, nextAtMs: next.at, nextIntoPeak: next.intoPeak }
     }
-    /** 峰谷显示门控:peakNotice 开关 + peakEnabled + peakEffectiveAt + 非空窗口;不满足返回 null。 */
     function peakView(config, now) {
-      if (!config || config.peakNotice === false || config.peakEnabled !== true) return null
-      const effectiveAtMs = Date.parse(config.peakEffectiveAt || '')
-      if (Number.isFinite(effectiveAtMs) && now < effectiveAtMs) return null
-      return peakPhaseForConfig(config, now)
+      return peakViewWithSource(config, now)?.phase ?? null
     }
 
     function peakPhaseForConfig(config, now) {
-      const provider = String(config?.peakProvider ?? '').trim().toLowerCase().replace(/^llm-/, '')
-      const table = config?.prices?.providers?.[provider] ?? (['deepseek-official', 'deepseek-account', ''].includes(provider) ? config?.prices?.providers?.deepseek : undefined)
-      const entry = table && { peakSchedule: provider === 'ollama-cloud' && config.prices.ollamaPeak !== false ? 'ollama' : ['volcengine', 'ark'].includes(provider) && config.prices.volcenginePeak !== false ? 'volcengine' : undefined, ...table }
-      const peak = { enabled: config?.peakEnabled === true, effectiveAtMs: Date.parse(config?.peakEffectiveAt), windows: config?.peakWindows, holidays: config?.peakHolidays }
-      if (entry && configuredPeakAt(entry, now, peak) !== null) return configuredPeakPhase(entry, now, peak)
-      return peakPhaseAt(now, config?.peakWindows ?? [], config?.peakHolidays, ['volcengine', 'ark'].includes(provider) ? 'volcengine' : undefined)
+      return resolvePeakDisplay(config, now).phase
     }
 
     function peakConfigForState(state, provider) {
@@ -3321,12 +3267,14 @@
       if (name === 'plan') return t('mimoWindowPlan')
       if (name === 'compensation') return t('mimoWindowCompensation')
       if (name === 'usage') return t('quotaUsedTotal')
+      if (['session', 'purchased_balance', 'included_balance'].includes(name)) return t(name)
       if (name === 'balance') return t('codingPlanWindowBalance')
       return String(name).replace(/_/g, ' ')
     }
 
     function codingPlanWindowText(provider, name, win, t) {
       if (typeof win?.text !== 'string') return '—'
+      if (provider === 'ollama-cloud') return codingPlanWindowLabel(name, t) + ' ' + win.text
       return provider === 'kimi' && name === 'balance' ? t('codingPlanWindowBalance') + ' ' + win.text : win.text
     }
 
@@ -3587,6 +3535,7 @@
       openrouter: 'OR',
       siliconflow: 'SF',
       commandcode: 'CC',
+      'ollama-cloud': 'OL',
       clinepass: 'CP',
       scnet: 'SCNet',
       volcengine: 'Ark',
@@ -4004,7 +3953,7 @@
 
     // 上游 v1.9.x:侧边栏图标/呈现层抽成按需分块(sidebarStyle: 'icons' 时懒加载)。
     const loadSidebarIcons = () => require.async('./client.sidebar-icons.js').then(module => module.mount({
-      makeT, resolveLocale, peakView, usePeakClock, phaseLabelKeys, countdownText, codexQuotaSnapshot,
+      makeT, resolveLocale, peakViewWithSource, usePeakClock, phaseLabelKeys, countdownText, codexQuotaSnapshot,
       displayCostOf, formatMoneyUsd, formatBalanceMoney, isBalanceHidden, balancePrivacy, sidebarTodayValue, CODING_PLAN_ROWS,
     }))
 
@@ -4012,12 +3961,13 @@
       const [target, setTarget] = useState(null)
       useEffect(() => {
         if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
-        let mount
+        let mount, frame = null
         const selector = '.bt-leftcol .bt-leftcol-foot'
         const sync = () => {
+          frame = null
           const foot = document.querySelector(selector)
           if (foot && mount?.nextSibling === foot) return
-          if (mount) mount.remove()
+          mount?.remove()
           mount = null
           if (foot && !foot.previousElementSibling?.classList.contains('cm-bot-cost-mount')) {
             mount = document.createElement('div')
@@ -4026,14 +3976,25 @@
           }
           setTarget(mount)
         }
-        sync()
-        const observer = new MutationObserver(records => {
-          if (mount && !mount.isConnected || records.some(record =>
-            [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 &&
-              (node.matches('.bt-leftcol, .bt-leftcol-foot, .cm-bot-cost-mount') || node.querySelector('.bt-leftcol, .bt-leftcol-foot'))))) sync()
+        // A desktop resume can restore an entire history in one DOM mutation batch.
+        // Read the footer once in the next frame, without walking each restored subtree.
+        const observer = new MutationObserver(() => {
+          if (frame === null && (!mount || !mount.isConnected || !mount.nextSibling?.matches?.(selector)))
+            frame = window.requestAnimationFrame(sync)
         })
-        observer.observe(document.body, { childList: true, subtree: true })
-        return () => { observer.disconnect(); mount?.remove() }
+        const visibility = () => {
+          observer.disconnect()
+          if (frame !== null) window.cancelAnimationFrame(frame)
+          frame = null
+          if (!document.hidden) { sync(); observer.observe(document.body, { childList: true, subtree: true }) }
+        }
+        visibility()
+        document.addEventListener('visibilitychange', visibility)
+        return () => {
+          observer.disconnect(); document.removeEventListener('visibilitychange', visibility)
+          if (frame !== null) window.cancelAnimationFrame(frame)
+          mount?.remove()
+        }
       }, [])
       return target
     }
@@ -4136,12 +4097,14 @@
       const codexOn = config.codexQuotaSidebar !== false && (config.codexQuotaEnabled === true || state.codexCompat?.enabled === true)
       const budgetOn = (config.budget ?? {}).enabled === true && config.hideBudget !== true
       const showToday = config.sidebar !== false && config.hideTodayCost !== true
-      const peakOn = peakView(config, Date.now()) !== null
+      const simple = config.sidebarSimple === true
+      const showIcons = !simple && config.sidebarStyle === 'icons' && (wide || (!preview && (mobileLayout ?? isMobileSidebarLayout())))
+      const peakConfig = showIcons ? iconsPeakConfig(config) : config
+      const peakOn = peakView(peakConfig, Date.now()) !== null
       const modelsOn = config.sidebarModels?.enabled === true
       if (!config.localSavings?.enabled && !modelsOn && !showBalance && !showCustomBalance && !goOk && !plansOn && !codexOn && !budgetOn && !showToday && !peakOn && gatewayNodes.length === 0) return null
       // 紧凑模式(侧边栏进度条样式):宽栏下各额度卡内部的时间段进度行排两列
       // (CSS 于 .cm-footer-stack.compact 生效);卡片本身与收起(rail)态维持原样。
-      const simple = config.sidebarSimple === true
       const compactWide = !simple && wide && config.sidebarStyle === 'compact'
       // 上游 v1.9.x 的 summary 侧栏风格:宽栏下按 today/balance/peak 三块独立排布并按 sidebarOrder 排序,
       // 与 fork 的合并信息卡承载方式互斥,故 fork 的合并卡在此风格下让位给上游布局。
@@ -4163,8 +4126,9 @@
       else if (showBalance && state.balance?.status === 'off' && state.balanceAccounts?.length === 1) nodes.push(el(BalanceRowContent, { key: 'balance', state: { ...state, balance: state.balanceAccounts[0], reconcile: undefined }, wide, api }))
       else if (showBalanceBar) nodes.push(el(BalanceBox, { key: 'balance', state, wide, api: api }))
       else if (showBalance) nodes.push(el(BalanceRowContent, { key: 'balance', state, wide, api: api }))
-      if (showCustomBalanceBar) nodes.push(el(CustomBalanceBox, { key: 'customBalance', state, wide, api: api }))
-      else if (showCustomBalance) nodes.push(el(CustomBalanceRowContent, { key: 'customBalance', state, wide, api: api }))
+      // 每条可见余额一个节点;首条 customBalance,其余带下标回查 adapter
+      if (showCustomBalanceBar || showCustomBalance) nodes.push(...visibleCustom.map(({ index }) => el(showCustomBalanceBar ? CustomBalanceBox : CustomBalanceRowContent,
+        { key: index === null || index === 0 ? 'customBalance' : 'customBalance:' + index, state, wide, api: api, only: index })))
       const afterBalance = nodes.length
       if (plansOn) nodes.push(...sidebarPlanIds.map(id => state.codingPlans?.[id]?.accountQuotas?.length
         ? el(Fragment, { key: 'plan:' + id }, ...[state.codingPlans[id], ...state.codingPlans[id].accountQuotas]
@@ -4201,7 +4165,8 @@
       // 上游 v1.9.x 改为每个显示目标自管可见性(todayOnly 卡片 + peakOn 门控),条件按承载关系收窄。
       if (showToday && !mergedCardOn && (!(simple && wide) || config.sidebarTodayBalanceInline)) nodes.push(el(BudgetBoxContent, { key: 'today', state, wide, todayOnly: true }))
       // fork:宽栏且合并卡在场时峰谷条由卡片承载,其余情况(简化宽栏 / 合并卡缺席 / 收起态)独立渲染。
-      if (peakOn && !mergedCardOn) nodes.push(el(Fragment, { key: 'peak' }, wide ? peakNoticeEl(state, summaryStyle ? { ...config, peakProgressVariant: 'summary' } : config, t) : peakNoticeRailEl(state, config, t)))
+      // 峰谷基础配置用上游的 peakConfig(icons 风格下会换成 iconsPeakConfig)。
+      if (peakOn && !mergedCardOn) nodes.push(el(Fragment, { key: 'peak' }, wide ? peakNoticeEl(state, summaryStyle ? { ...peakConfig, peakProgressVariant: 'summary' } : peakConfig, t) : peakNoticeRailEl(state, peakConfig, t)))
       if (modelsOn) nodes.splice(config.sidebarModels.position === 'first' ? 0 : config.sidebarModels.position === 'afterBalance' ? afterBalance : nodes.length, 0,
         el(SidebarModelCosts, { key: 'models', state, wide, preview }))
       if (config.localSavings?.enabled) nodes.push(el(BillingStatistics, { key: 'localSavings', state, wide, load: loadLocalSavings, quiet: true }))
@@ -4210,6 +4175,5 @@
         const rank = node => { const index = order.indexOf(node.key); return index < 0 ? 999 : index }
         nodes.sort((a, b) => rank(a) - rank(b))
       }
-      const showIcons = !simple && config.sidebarStyle === 'icons' && (wide || (!preview && (mobileLayout ?? isMobileSidebarLayout())))
-      return el('div', { ref: api?.observeSidebarDocument, 'data-cm-follow-skin': config.followSkinTransparency ? '' : undefined, ...(!preview && !bare ? { 'data-cm-sidebar-card': '' } : {}), ...(simple ? { tabIndex: 0, role: 'region', 'aria-label': t('sidebarSimple') } : {}), className: 'cm-footer-stack' + (config.sidebarTodayBalanceInline ? ' same-line' : '') + (wide ? '' : ' rail') + (compactWide ? ' compact' : '') + (simple ? ' simple' : config.sidebarStyle === 'summary' && wide ? ' summary' : '') + (config.sidebarTextOnly ? ' text-only' : '') }, ...(showIcons ? [el(BillingStatistics, { load: loadSidebarIcons, state: { ...state, config }, preview, nodes, fallback: nodes })] : nodes))
+      return el('div', { ref: api?.observeSidebarDocument, 'data-cm-follow-skin': config.followSkinTransparency ? '' : undefined, ...(!preview && !bare ? { 'data-cm-sidebar-card': '' } : {}), ...(simple ? { tabIndex: 0, role: 'region', 'aria-label': t('sidebarSimple') } : {}), className: 'cm-footer-stack' + (config.sidebarTodayBalanceInline ? ' same-line' : '') + (wide ? '' : ' rail') + (compactWide ? ' compact' : '') + (simple ? ' simple' : config.sidebarStyle === 'summary' && wide ? ' summary' : '') + (config.sidebarTextOnly ? ' text-only' : '') }, ...(showIcons ? [el(BillingStatistics, { load: loadSidebarIcons, state: { ...state, config: peakConfig }, preview, nodes, fallback: nodes })] : nodes))
     }

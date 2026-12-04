@@ -1,7 +1,7 @@
 // Pure presentation only; the host's peak/calendar and billing helpers own the facts.
 // Explicit initials are identifiers, not third-party brand logos. Coverage is checked against CODING_PLAN_ROWS.
 export const PLAN_ICON_MARKS = { opendesign: 'OD', anthropic: 'CL', zai: 'GL', minimax: 'MM', kimi: 'KI',
-  openrouter: 'OR', siliconflow: 'SF', commandcode: 'CC', clinepass: 'CP', scnet: 'SC',
+  openrouter: 'OR', siliconflow: 'SF', commandcode: 'CC', 'ollama-cloud': 'OL', clinepass: 'CP', scnet: 'SC',
   volcengine: 'VA', qwen: 'QW', mimo: 'MI', 'baidu-coding': 'BD', workbuddy: 'WB', trae: 'TR', factory: 'FD' }
 export function iconMark(kind, id, title) {
   if (kind === 'plan') return PLAN_ICON_MARKS[id] ?? (String(id || title).replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || 'PL')
@@ -12,6 +12,13 @@ export function iconMark(kind, id, title) {
 export const PLAN_ICON_LOGOS = { anthropic: 'claude', zai: 'zai', minimax: 'minimax', kimi: 'kimi', openrouter: 'openrouter',
   siliconflow: 'siliconcloud', commandcode: 'commandcode', clinepass: 'cline', volcengine: 'volcengine',
   qwen: 'qwen', mimo: 'xiaomimimo', 'baidu-coding': 'baiducloud', workbuddy: 'workbuddy' }
+// Built-in balance adapters own a brand mark. Custom HTTP entries never do: their adapter is the
+// literal 'custom' string, so a user-supplied label can never pick a provider's logo.
+export const CUSTOM_BALANCE_ICON_LOGOS = { tokenrhythm: 'tokenrhythm' }
+/** Brand mark for one custom balance card, or null when the card is user-defined. */
+export function customBalanceLogo(adapter) {
+  return Object.hasOwn(CUSTOM_BALANCE_ICON_LOGOS, adapter) ? CUSTOM_BALANCE_ICON_LOGOS[adapter] : null
+}
 export function sidebarIconLogo(kind, id) {
   if (kind === 'plan') return Object.hasOwn(PLAN_ICON_LOGOS, id) ? PLAN_ICON_LOGOS[id] : null
   return kind === 'balance' ? 'deepseek' : kind === 'codex' ? 'openai' : kind === 'claude' ? 'claude' : kind === 'go' ? 'opencode' : null
@@ -42,21 +49,20 @@ export function sidebarIconUnavailable(kind, id, state, codex) {
   const snapshots = kind === 'codex' ? [codex] : kind === 'plan' ? [state.codingPlans?.[id]]
     : kind === 'gateway' ? (state.gatewayQuotas?.sources ?? []).filter(row => row.id === id)
       : kind === 'balance' ? state.balanceAccounts?.length > 1 ? state.balanceAccounts : [state.balance]
-        : kind === 'customBalance' ? [state.customBalance, ...(state.customBalances ?? [])]
+        : kind === 'customBalance' ? id === undefined ? [state.customBalance, ...(state.customBalances ?? [])]
+          : (state.customBalances ?? []).filter(snapshot => snapshot?.index === Number(id))
           : kind === 'go' ? [state.goQuota] : kind === 'localSavings' ? [state.localSavings] : []
   return snapshots.some(snapshot => snapshot?.status && !['ok', 'off'].includes(snapshot.status))
 }
 
 /**
  * Merge per-component icon entries into per-account icons.
- * Only the peak indicator is folded into the DeepSeek balance icon: both describe the same
- * official DeepSeek account, so they must not occupy two separate buttons. Every other entry
- * keeps its own icon; global metrics (today/budget/models/localSavings) are never merged into a
- * provider. Entries keep their upstream node and order; merged members are exposed via `members`.
+ * Only a displayed DeepSeek peak calendar folds into the official DeepSeek balance button.
+ * Every other entry keeps its own icon; global metrics (today/budget/models/localSavings)
+ * are never merged into a provider. Entries keep their upstream node and order.
  */
-export function sidebarIconSlots(entries, provider = '') {
-  const deepSeek = ['', 'deepseek', 'deepseek-official', 'deepseek-account'].includes(String(provider).trim().toLowerCase().replace(/^llm-/, ''))
-  const balance = deepSeek && entries.find(entry => entry.kind === 'balance')
+export function sidebarIconSlots(entries, calendarSource) {
+  const balance = calendarSource === 'deepseek' && entries.find(entry => entry.kind === 'balance')
   const peak = balance && entries.find(entry => entry.kind === 'peak')
   // Use the earlier position of the two icons in the user's sidebar order.
   const first = peak && entries.find(entry => entry === balance || entry === peak)
@@ -75,6 +81,13 @@ export function phaseTone(view) {
   return view.inPeak ? 'peak' : 'off'
 }
 
+/** Custom balance card addressed by its position in the configuration, or null for the legacy key. */
+export function customBalanceIconRow(state, kind, id) {
+  if (kind !== 'customBalance' || id === undefined) return null
+  const rows = state.config?.customBalances
+  return Array.isArray(rows) ? rows[Number(id)] ?? null : null
+}
+
 export function sidebarIconEntries(nodes, state, t, planRows, text) {
   const titles = { balance: 'officialBalance', customBalance: 'customBalanceTitle', budget: 'budget',
     today: state.config.sidebarTodayMetric === 'tokens' ? 'todayTokensTitle' : 'todayCostTitle',
@@ -82,10 +95,13 @@ export function sidebarIconEntries(nodes, state, t, planRows, text) {
   return nodes.map(node => {
     const key = String(node.key), separator = key.indexOf(':')
     const kind = separator < 0 ? key : key.slice(0, separator), id = separator < 0 ? undefined : key.slice(separator + 1)
+    const custom = customBalanceIconRow(state, kind, id)
     const title = kind === 'plan' ? t(planRows.find(row => row.id === id)?.labelKey ?? 'codingPlanNotQueried')
       : kind === 'gateway' ? state.config.gatewayQuotas?.sources?.find(row => row.id === id)?.label || t('gatewayQuotaTitle')
         : kind === 'peak' ? text('峰谷时段', 'Peak / off-peak')
-          : kind === 'localSavings' ? text('本地节省', 'Local savings') : t(titles[kind] ?? 'balance')
-    return { key, kind, id, title, node }
+          : kind === 'localSavings' ? text('本地节省', 'Local savings')
+            : custom ? String(custom.label || custom.labelEn || '') || t('customBalanceTitle') : t(titles[kind] ?? 'balance')
+    // The adapter, not the user-written label, decides whether a brand mark may be shown.
+    return { key, kind, id, title, adapter: custom?.adapter ?? null, node }
   })
 }
