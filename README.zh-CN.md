@@ -3,10 +3,11 @@
 <p align="center">DeepSeek Harness 费用统计与订阅额度插件</p>
 
 <p align="center">
-  <a href="https://github.com/Han-1413141/dsh-cost-meter/releases/latest"><img src="https://img.shields.io/badge/version-1.9.104-4176E6?style=flat-square" alt="version"></a>
+  <a href="https://github.com/Han-1413141/dsh-cost-meter/releases/latest"><img src="https://img.shields.io/badge/version-1.9.107-4176E6?style=flat-square" alt="version"></a>
   <a href="https://www.npmjs.com/package/dsh-cost-meter"><img src="https://img.shields.io/npm/dm/dsh-cost-meter?label=downloads&style=flat-square&color=4176E6" alt="npm monthly downloads"></a>
   <a href="https://github.com/Han-1413141/dsh-cost-meter/stargazers"><img src="https://img.shields.io/github/stars/Han-1413141/dsh-cost-meter?label=stars&style=flat-square&color=D9A400" alt="GitHub stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT license"></a>
+  <a href="https://github.com/Han-1413141/dsh-cost-meter/actions/workflows/dshq.yml"><img src="https://github.com/Han-1413141/dsh-cost-meter/actions/workflows/dshq.yml/badge.svg?branch=master" alt="dshq" height="20"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> | <b>简体中文</b></p>
@@ -42,22 +43,24 @@ dsh plugin --profile web add dsh-cost-meter
 PowerShell 脚本自动检查 pnpm 和 Git，默认安装到 `web` Profile：
 
 ```powershell
-irm https://raw.githubusercontent.com/Han-1413141/dsh-cost-meter/v1.9.104/install.ps1 | iex
+irm https://raw.githubusercontent.com/Han-1413141/dsh-cost-meter/v1.9.107/install.ps1 | iex
 ```
 
 固定 Git tag 安装：
 
 ```sh
-dsh plugin --profile web add github:Han-1413141/dsh-cost-meter#v1.9.104
+dsh plugin --profile web add github:Han-1413141/dsh-cost-meter#v1.9.107
 ```
 
 更新、卸载及无 Git 的安装方法见[安装说明](docs/install.md)。
 
 </details>
 
-当前版本 **v1.9.104**：[更新说明](docs/release-notes/v1.9.104.md) · [安装排障](docs/install-troubleshooting.md)
+当前版本 **v1.9.107**：[更新说明](docs/release-notes/v1.9.107.md) · [安装排障](docs/install-troubleshooting.md)
 
 [OpenCode Go 额度设置](docs/opencode-go-credentials.md) · [CommandCode 模型与账号设置](docs/commandcode-provider.md)
+
+在「设置 → 费用 → 额度」启用 **OpenKodo** 并填写 API Key，也可设置环境变量 `OPENKODO_API_KEY`。额度卡显示 5 小时、7 天和月度用量，以及各自的重置时间。[OpenKodo 官方接口](https://openkodo.dev/docs/api#subscription-usage-for-quota-plugins)
 
 在「设置 → 费用 → 额度」启用 **Ollama Cloud**，填写 API Key，或在宿主设置 OLLAMA_API_KEY。新版套餐显示月度额度和购买余额，旧套餐显示会话及周额度。每张渠道卡上的「隐藏」可将它收进页面底部的「已隐藏的额度」，展开后可逐个恢复。隐藏卡片会保留原有查询和侧栏设置。[Ollama 余额接口](https://docs.ollama.com/api/balance)
 
@@ -116,7 +119,7 @@ DeepSeek 图标显示余额和当前计价时段，点击可展开明细。
 |---|---|
 | 安装与使用 | [安装、更新、卸载](docs/install.md) · [安装排障](docs/install-troubleshooting.md) · [显示设置](docs/display-settings.md) |
 | 统计与计费 | [计费规则](docs/billing.md) · [统计与明细](docs/billing-statistics.md#简体中文) · [模型定价与适配](docs/model-and-plan-adaptation.md) · [峰谷时段](docs/provider-peak-schedules.md) |
-| 余额与套餐 | [凭据来源](docs/balance-credentials.md) · [自定义余额](docs/custom-balance-sources.md) · [网关额度](docs/cliproxyapi-quota.md) · [套餐用量估算](docs/token-plan-stats.md) |
+| 余额与套餐 | [凭据来源](docs/balance-credentials.md) · [自定义余额](docs/custom-balance-sources.md) · [网关额度](docs/cliproxyapi-quota.md) · [SuperGrok](docs/supergrok-quota.md) · [套餐用量估算](docs/token-plan-stats.md) |
 | 历史与存储 | [保留与清理](docs/pricing-history-storage.md) · [历史重定价](docs/model-history-repricing.md) · [外部用量](docs/external-usage.md) · [账本恢复](docs/ledger-lock-recovery.md#简体中文) |
 | 开发与贡献 | [架构与开发](docs/architecture.md) · [贡献指南](CONTRIBUTING.md) · [宿主兼容](docs/host-compatibility.md) |
 | 版本记录 | [更新历史](docs/UPDATE-HISTORY.md) · [CHANGELOG](CHANGELOG.md) |

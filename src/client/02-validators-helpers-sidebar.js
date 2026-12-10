@@ -98,7 +98,7 @@
         if (v[key] === undefined) continue
         out[key] = parsePriceTier(v[key], path + '.' + key, ['cacheWrite', 'reasoning', 'aboveInputTokens'])
       }
-      if (v.cny !== undefined) out.cny = parsePriceTier(v.cny, path + '.cny')
+      if (v.cny !== undefined) out.cny = parsePrice(v.cny, path + '.cny')
       if (v.legacy !== undefined) out.legacy = needBool(v.legacy, path + '.legacy')
       if (v.rateHistory !== undefined) {
         if (!Array.isArray(v.rateHistory) || v.rateHistory.length > 16) fail(path + '.rateHistory', 'price history')
@@ -153,6 +153,9 @@
         hideTodayCost: v.hideTodayCost === true,
         sessionListCostPeriod: v.sessionListCostPeriod === 'today' ? 'today' : 'total',
         modelStatistics: v.modelStatistics ?? {},
+        sessionCostUnit: v.sessionCostUnit === 'credits' ? 'credits' : 'money',
+        sessionMoneyPrecision: v.sessionMoneyPrecision === 'two' ? 'two' : 'configured',
+        qwenQuotaUnit: oneOf(v.qwenQuotaUnit, ['percent', 'credits', 'both'], 'both'),
         ...mapFields(v, ['hideSessionCostHeader', 'hideSessionCostDock', 'hideTurnCost', 'followSkinTransparency', 'sidebarTodayBalanceInline', 'sessionListCosts', 'hideBudget', 'sessionCostCompact', 'contextCostsEnabled', 'contextCostsPromptSeen', 'showTotalWithPlan', 'sidebarSimple', 'sidebarMagpieOverview', 'codexQuotaEnabled', 'codexCompatPromptDismissed', 'includeSubagentCost', 'peakEnabled', 'peakAlertWebNotify'], value => value === true),
         sidebarFocusProvider: v.sidebarFocusProvider !== false,
         sidebarTodayMetric: ['tokens', 'both'].includes(v.sidebarTodayMetric) ? v.sidebarTodayMetric : 'cost',
@@ -296,7 +299,7 @@
           const raw = Array.isArray(v.gatewayQuotas) ? v.gatewayQuotas : v.gatewayQuotas?.sources
           const sources = Array.isArray(raw) ? raw.slice(0, 4).filter(x => x !== null && typeof x === 'object' && !Array.isArray(x)).map(x => ({
             id: typeof x.id === 'string' ? x.id.slice(0, 48) : '',
-            type: oneOf(x.type, ['agy-link', 'subscriptions', 'antigravity-manager', 'magpie'], 'cliproxyapi'),
+            type: oneOf(x.type, GATEWAY_SOURCE_TYPES, 'cliproxyapi'),
             label: typeof x.label === 'string' ? x.label.slice(0, 80) : '',
             baseURL: typeof x.baseURL === 'string' ? x.baseURL : '',
             ...(x.settingsHidden === true ? { settingsHidden: true } : {}),
@@ -307,6 +310,7 @@
             allowedHosts: Array.isArray(x.allowedHosts) ? x.allowedHosts.filter(h => typeof h === 'string').slice(0, 16) : [],
             allowInsecureHttp: x.allowInsecureHttp === true,
             antigravityOnlyGemini: x.antigravityOnlyGemini === true,
+            ...(x.type === 'magpie' ? { countDisplay: x.countDisplay ?? 'auto', accountOrder: x.accountOrder ?? [], windowOrder: x.windowOrder ?? [], hiddenWindows: x.hiddenWindows ?? [], hiddenAccountIds: x.hiddenAccountIds ?? [], mergeWorkBuddyAccounts: x.mergeWorkBuddyAccounts === true } : {}),
             keyVar: typeof x.keyVar === 'string' ? x.keyVar : '',
           })) : []
           return { sources }
@@ -415,15 +419,16 @@
     const gatewaySourceStatuses = new Set(['off', 'loading', 'ok', 'partial', 'stale', 'error'])
     // 六家网关 Provider 白名单与展示名(与服务端 lib/store.js 的 GATEWAY_PROVIDER_IDS 一致);
     // 侧边栏卡片(02)与设置页面板(03)共用,故定义在首个使用方之前。
+    const GATEWAY_SOURCE_TYPES = ['agy-link', 'subscriptions', 'antigravity-manager', 'magpie', 'supergrok']
     const GATEWAY_PROVIDERS = ['antigravity', 'claude', 'codex', 'kimi', 'xai', 'workbuddy']
     const GATEWAY_PROVIDER_LABELS = { __proto__: null, antigravity: 'Antigravity', claude: 'Claude', codex: 'Codex', kimi: 'Kimi', xai: 'xAI', workbuddy: 'WorkBuddy' }
     function parseGatewayQuota(v, path) {
       needObject(v, path)
       const s0 = (s, d = '') => (typeof s === 'string' ? s : d)
       const n = x => numOrNull(x)
-      const windowOf = x => x !== null && typeof x === 'object' && !Array.isArray(x) ? { id: s0(x.id), label: s0(x.label), reading: s0(x.reading), ...(n(x.percent) === null ? {} : { percent: n(x.percent) }), resetsAt: s0(x.resetsAt), periodHours: n(x.periodHours), scope: s0(x.scope) } : null
+      const windowOf = x => x !== null && typeof x === 'object' && !Array.isArray(x) ? { id: s0(x.id), label: s0(x.label), reading: s0(x.reading), creditUsed: n(x.creditUsed), creditLimit: n(x.creditLimit), creditRemaining: n(x.creditRemaining), ...(n(x.percent) === null ? {} : { percent: n(x.percent) }), resetsAt: s0(x.resetsAt), periodHours: n(x.periodHours), scope: s0(x.scope) } : null
       const creditsOf = x => x !== null && typeof x === 'object' && !Array.isArray(x) ? { unit: s0(x.unit), used: n(x.used), remaining: n(x.remaining), limit: n(x.limit), fetchedAt: s0(x.fetchedAt), packages: Array.isArray(x.packages) ? x.packages.filter(p => p !== null && typeof p === 'object' && !Array.isArray(p)).map(p => ({ id: s0(p.id), label: s0(p.label), used: n(p.used), remaining: n(p.remaining), limit: n(p.limit), startsAt: s0(p.startsAt), resetsAt: s0(p.resetsAt) })) : [] } : undefined
-      return { browserAccessDenied: v.browserAccessDenied === true, id: s0(v.id), type: oneOf(v.type, ['agy-link', 'subscriptions', 'antigravity-manager', 'magpie'], 'cliproxyapi'), label: s0(v.label), status: gatewaySourceStatuses.has(v.status) ? v.status : 'error', message: s0(v.message), fetchedAt: n(v.fetchedAt) ?? 0, attemptedAt: n(v.attemptedAt) ?? 0, serverVersion: s0(v.serverVersion), keyConfigured: v.keyConfigured === true, keySource: s0(v.keySource, 'none'), accounts: Array.isArray(v.accounts) ? v.accounts.filter(a => a !== null && typeof a === 'object' && !Array.isArray(a)).slice(0, 64).map(a => ({ id: s0(a.id), provider: s0(a.provider, 'unknown'), label: s0(a.label, 'unknown'), status: gatewayAccountStatuses.has(a.status) ? a.status : 'unknown', message: s0(a.message), plan: s0(a.plan), windows: Array.isArray(a.windows) ? a.windows.map(windowOf).filter(Boolean) : [], credits: creditsOf(a.credits) })) : [], unsupportedProviders: Array.isArray(v.unsupportedProviders) ? v.unsupportedProviders.filter(x => typeof x === 'string').slice(0, 32) : [] }
+      return { magpieWindows: v.magpieWindows, magpieAccounts: Array.isArray(v.magpieAccounts) ? v.magpieAccounts : undefined, browserAccessDenied: v.browserAccessDenied === true, id: s0(v.id), type: oneOf(v.type, GATEWAY_SOURCE_TYPES, 'cliproxyapi'), label: s0(v.label), status: gatewaySourceStatuses.has(v.status) ? v.status : 'error', message: s0(v.message), code: s0(v.code), fetchedAt: n(v.fetchedAt) ?? 0, attemptedAt: n(v.attemptedAt) ?? 0, serverVersion: s0(v.serverVersion), keyConfigured: v.keyConfigured === true, keySource: s0(v.keySource, 'none'), accounts: Array.isArray(v.accounts) ? v.accounts.filter(a => a !== null && typeof a === 'object' && !Array.isArray(a)).slice(0, 64).map(a => ({ id: s0(a.id), provider: s0(a.provider, 'unknown'), label: s0(a.label, 'unknown'), status: gatewayAccountStatuses.has(a.status) ? a.status : 'unknown', message: s0(a.message), plan: s0(a.plan), windows: Array.isArray(a.windows) ? a.windows.map(windowOf).filter(Boolean) : [], credits: creditsOf(a.credits) })) : [], unsupportedProviders: Array.isArray(v.unsupportedProviders) ? v.unsupportedProviders.filter(x => typeof x === 'string').slice(0, 32) : [] }
     }
     function parsePlanStats(v) {
       if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
@@ -598,6 +603,7 @@
       return out
     })
 
+    const customBalanceIndex = rpcParam('index', 'CustomBalanceIndex', indexCodec, true)
     const CONTRIBUTION = {
       package: 'dsh-cost-meter',
       descriptors: [
@@ -673,9 +679,9 @@
           method: 'refreshCustomBalance',
           // index(v1.7.1):与宿主侧 manifest 同口径——acceptsUndefined 允许旧调用
           // 不带参数(等价全量刷新);codec 与 providerCodec 同为本地 parse 形态。
-          parameters: [rpcParam('index', 'CustomBalanceIndex', indexCodec, true)],
+          parameters: [customBalanceIndex],
           },
-        { method: 'loginCustomBalance', parameters: [rpcParam('index', 'CustomBalanceIndex', indexCodec, true)] },
+        { method: 'loginCustomBalance', parameters: [customBalanceIndex] },
         {
           method: 'refreshCodingPlan',
           parameters: [rpcParam('provider', 'CodingPlanProvider', providerCodec)],
@@ -728,8 +734,7 @@
           ],
           result: strictCodec('TopSessions', topSessionsCodec),
         },
-        { method: 'commandCodeAuth', parameters: [rpcParam('request', 'CommandCodeAuthQuery', patchCodec)],
-          result: strictCodec('CommandCodeAuthState', dayCodec) },
+        // commandCodeAuth and superGrokAuth descriptors live in their lazy chunks.
         {
           // 写入一枚密钥到 DSH 凭据库(v1.6.8):与服务端 typert 清单一一对应。
           method: 'setCredential',
@@ -865,6 +870,7 @@
       if (Number.isFinite(raw.longContext?.aboveInputTokens) && raw.longContext.aboveInputTokens > 0) base.longContext = { ...normalizeClientTier(raw.longContext), aboveInputTokens: raw.longContext.aboveInputTokens }
       if (Array.isArray(raw.rateHistory)) base.rateHistory = raw.rateHistory.slice(0, 16).map(period => {
         const out = { ...normalizeClientTier(period), before: period.before }
+        if (period.longContext) out.longContext = { ...normalizeClientTier(period.longContext), aboveInputTokens: period.longContext.aboveInputTokens }
         for (const key of ['offPeak', 'peak']) {
           const tier = normalizeClientTier(period[key])
           if (tier !== undefined) out[key] = tier
@@ -1074,7 +1080,7 @@
       'vercel', 'copilot', 'cline', 'qoder', 'qoder-cn', 'qoder-global', 'trae', 'trae-cn', 'trae-global',
       'zcode', 'mimo-app', 'commandcode-plan', 'cursor', 'windsurf', 'augment', 'roo', 'codebuddy',
     ]
-    const SCOPED_PRICE_PROVIDERS = new Set(['openrouter', 'opencode-zen', 'opencode-go', 'opencode-go-plus', 'zen', 'opencode', ...OPENDESIGN_PROVIDER_IDS])
+    const SCOPED_PRICE_PROVIDERS = new Set(['openrouter', 'tencent-tokenhub', 'opencode-zen', 'opencode-go', 'opencode-go-plus', 'zen', 'opencode', ...OPENDESIGN_PROVIDER_IDS])
     const MODEL_VENDOR_PREFIXES = {
       openai: /^(?:gpt|o\d|codex)/i, anthropic: /^claude/i, google: /^gemini/i, stepfun: /^step-/i,
       deepseek: /^deepseek/i, moonshot: /^kimi/i, 'z-ai': /^glm/i, xai: /^grok/i,
@@ -1200,57 +1206,35 @@
         const entry = Object.hasOwn(models, targetModel) ? models[targetModel] : null
         return { entry, priced: entry !== null && entry.unpriced !== true, billingMode: 'flat', matched: entry !== null }
       }
-      if (['deepseek', 'deepseek-official', 'deepseek-account'].includes(targetProvider)) {
+      const directDeepSeek = ['deepseek', 'deepseek-official', 'deepseek-account'].includes(targetProvider)
+      if (directDeepSeek) {
         const models = prices.models ?? {}
         const match = priceModelMatch(targetModel, models, 'deepseek', mode, prices)
         if (match) return match.id === null || models[match.id]?.unpriced === true
           ? { entry: null, priced: false, billingMode: 'flat', matched: true }
           : { entry: models[match.id], priced: true, billingMode: 'deepseek-peak', matched: true }
-        // 回退: provider 缺失/DeepSeek 但模型实际属于 Go 等其它目录时，避免
-        // 误套 DeepSeek 默认低价(与 pricing.js 同口径，修复 Go 金额偏低)。
-        if (mode === 'auto') {
-          let bestEntry = null
-          let bestLen = -1
-          let ambiguous = false
-          let bestMode = 'flat'
-          for (const [prov, table] of Object.entries(prices.providers ?? {})) {
-            if (SCOPED_PRICE_PROVIDERS.has(prov)) continue
-            const modelsCat = table?.models ?? {}
-            const match = priceModelMatch(targetModel, modelsCat, prov, mode, prices)
-            if (!match) continue
-            const entry = match.id === null ? null : modelsCat[match.id]
-            const score = match.rank
-            if (score > bestLen) {
-              bestEntry = entry; bestLen = score; ambiguous = match.id === null || entry == null
-              // 与 pricing.js 同口径:命中条目自带峰谷模式时保留,否则客户端
-              // 会按 flat 计与服务端入账不一致。
-              bestMode = priceBillingMode(entry)
-            } else if (score === bestLen) ambiguous = true
-          }
-          if (ambiguous) return { entry: null, priced: false, billingMode: 'flat', matched: false }
-          if (bestEntry !== null) return { entry: bestEntry, priced: bestEntry.unpriced !== true, billingMode: bestMode, matched: true }
-        }
-        return { entry: null, priced: false, billingMode: 'flat', matched: false }
       }
       if (SCOPED_PRICE_PROVIDERS.has(targetProvider)) return { entry: null, priced: false, billingMode: 'flat', matched: false }
       const deepseekCompatible = mode === 'auto' && !override
         && /^deepseek/i.test(modelNameText(targetModel).replace(/^deepseek(?:-ai)?[/:]\s*/, ''))
-      if (Object.hasOwn(MODEL_VENDOR_PREFIXES, targetProvider) && !deepseekCompatible) return { entry: null, priced: false, billingMode: 'flat', matched: false }
+      if (!directDeepSeek && Object.hasOwn(MODEL_VENDOR_PREFIXES, targetProvider) && !deepseekCompatible) return { entry: null, priced: false, billingMode: 'flat', matched: false }
       // 跨厂商兑底(与 pricing.js 同口径):provider 未在价格表登记时按模型名全库查找。
       if (mode === 'auto') {
         let bestEntry = null
         let bestLen = -1
         let ambiguous = false
         let bestMode = 'flat'
-        for (const [prov, table] of [['deepseek', { models: prices.models ?? {} }], ...Object.entries(prices.providers ?? {})]) {
-          if (prov === targetProvider || SCOPED_PRICE_PROVIDERS.has(prov)) continue
+        const catalogs = Object.entries(prices.providers ?? {})
+        if (!directDeepSeek) catalogs.unshift(['deepseek', { models: prices.models ?? {} }])
+        for (const [prov, table] of catalogs) {
+          if ((!directDeepSeek && prov === targetProvider) || SCOPED_PRICE_PROVIDERS.has(prov) || (prov === 'alibaba' && /^glm-/i.test(targetModel))) continue
           const models = table?.models ?? {}
           const match = priceModelMatch(targetModel, models, prov, mode, prices)
           if (!match) continue
           const h = match.id
           const entry = h === null ? null : models[h]
           // 与 pricing.js 同口径：只处理 Mistral 转售 ID 与 DeepSeek 日期标签的冲突。
-          if (prov === 'mistral' && h?.startsWith('deepseek-') && h !== targetModel
+          if (!directDeepSeek && prov === 'mistral' && h?.startsWith('deepseek-') && h !== targetModel
             && !targetProvider.includes('mistral') && !/^mistral[/:]/i.test(String(targetModel).trim())) continue
           const score = match.rank
           if (score > bestLen) {
@@ -1394,6 +1378,7 @@
       trae: ['trae', 'trae-cn', 'trae-global', 'trae-enterprise', 'dsh-connect-trae'],
       antigravity: ['antigravity'],
       stepfun: ['stepfun', 'step-code'],
+      supergrok: ['supergrok', 'grok', 'grok-subscription', 'grok-cli', 'xai-supergrok'],
       'volcengine-agent': ['volcengine-agent', 'ark-agent-plan', 'volcengine-agent-plan'],
       'tencent-coding': ['tencent-coding', 'tencent-coding-plan', 'tokenhub-coding-plan'],
       'tencent-token': ['tencent-token', 'tencent-token-plan', 'tokenhub-token-plan', 'tencent-hy-token-plan', 'tokenhub-hy-token-plan'],
@@ -1404,7 +1389,7 @@
       mimo: ['mimo', 'xiaomimimo', 'mimo-token-plan', 'xiaomi-token-plan', 'xiaomi-token-plan-cn', 'xiaomi-token-plan-sgp', 'xiaomi-token-plan-ams'],
       factory: ['factory', 'droid', 'factory-a', 'factory-g', 'factory-o'],
     }
-    const PLAN_PROVIDER_IDS_LOCAL = ['opendesign', 'anthropic', 'zai', 'minimax', 'kimi', 'openrouter', 'siliconflow', 'commandcode', 'ollama-cloud', 'clinepass', 'scnet', 'volcengine', 'qwen', 'mimo', 'factory', 'go', 'codex', 'volcengine-agent', 'tencent-coding', 'tencent-token', 'baidu-coding', 'workbuddy', 'trae', 'antigravity', 'stepfun']
+    const PLAN_PROVIDER_IDS_LOCAL = 'opendesign,anthropic,zai,minimax,kimi,openrouter,siliconflow,commandcode,ollama-cloud,openkodo,clinepass,scnet,volcengine,qwen,mimo,factory,go,codex,volcengine-agent,tencent-coding,tencent-token,baidu-coding,workbuddy,trae,antigravity,stepfun,supergrok'.split(',')
     const PLAN_NAME_HINTS_LOCAL = {
       opendesign: 'opendesign|open[._-]?design',
       codex: 'codex|chatgpt', 'baidu-coding': 'baidu|qianfan|百度|千帆',
@@ -1414,6 +1399,7 @@
       commandcode: 'commandcode', clinepass: 'cline[._-]?pass|clinepass', scnet: 'scnet|sugon|超算',
       volcengine: 'volcengine|volcano|volc|ark|火山|方舟', qwen: 'qwen|qianwen|千问|通义',
       mimo: 'mimo|xiaomi|小米', factory: 'factory|droid', go: 'opencode(?:[-_\\s]?go)?|zen|go', trae: 'trae',
+      openkodo: 'openkodo', supergrok: 'supergrok|grok|xai',
     }
     const PLAN_NAME_MATCHERS_LOCAL = Object.entries(PLAN_NAME_HINTS_LOCAL).map(([id, hints]) => [id, new RegExp('(?:^|[^a-z0-9])(?:' + hints + ')(?=$|[^a-z0-9])')])
     function inferPlanProviderIdLocal(provider, modelId) {
@@ -1922,7 +1908,9 @@
 
     function modelCostDetail(usage, config) {
       return Object.entries(usage?.byProviderModel ?? {}).filter(([, row]) => row.input || row.output || row.cacheRead || row.cacheWrite || row.reasoning)
-        .map(([id, row]) => prettyProviderKey(id) + ' ' + formatMoneyUsd(displayCostOf(row, { ...config, showTotalWithPlan: true }), config)).join('; ')
+        .map(([id, row]) => prettyProviderKey(id) + ' ' + (config.sessionCostUnit === 'credits'
+          ? sessionCreditsText({ byProviderModel: { [id]: row } }, config)
+          : sessionMoney(displayCostOf(row, { ...config, showTotalWithPlan: true }), config))).join('; ')
     }
 
 
@@ -1952,21 +1940,22 @@
         el('span', { className: 'cm-dp-status', role: 'status', title: status }, status), dialog)
       // 恢复会话时投影可能先于配置到达;此时只显示加载/错误提示，避免渲染异常使宿主停用入口。
       const { cost, planPart } = usage && config ? sessionCostParts(usage, config) : { cost: 0, planPart: 0 }
+      const splitPlan = planPart > 0 && config?.sessionCostUnit !== 'credits'
       const values = {
-        amount: formatMoneyUsd(cost, config),
-        planAmount: formatMoneyUsd(planPart, config),
+        amount: config?.sessionCostUnit === 'credits' ? sessionCreditsText(usage, config) : sessionMoney(cost, config),
+        planAmount: sessionMoney(planPart, config),
         hitRate: billedInput(usage) > 0 ? ((usage?.cacheRead ?? 0) / billedInput(usage) * 100).toFixed(1) + '%' : '—',
         input: formatTokens(usage?.input ?? 0),
         cache: formatTokens((usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0)),
         output: formatTokens(usage?.output ?? 0),
       }
-      const fullLine = config ? t(planPart > 0 ? 'sessionLineSplit' : 'sessionLine', values) : status
+      const fullLine = config ? t(splitPlan ? 'sessionLineSplit' : 'sessionLine', values) : status
       const modelDetail = config ? modelCostDetail(usage, config) : ''
       const label = costDetailsLabel(en)
       const compact = props.entryPosition === 'header' || config?.sessionCostCompact === true
       const lineKey = compact
-        ? (planPart > 0 ? 'sessionLineSplitCompact' : 'sessionLineCompact')
-        : (planPart > 0 ? 'sessionLineSplit' : 'sessionLine')
+        ? (splitPlan ? 'sessionLineSplitCompact' : 'sessionLineCompact')
+        : (splitPlan ? 'sessionLineSplit' : 'sessionLine')
       const labelText = status || t(lineKey, values)
       // 悬停/聚焦时预取统计页(并入 client 页缓存),避免首次点击弹窗先出现骨架屏。
       const warm = () => warmPage(props.api?.loadStatistics, { state: snapshot?.state, sessionId: props.sessionId })
@@ -3278,7 +3267,13 @@
       return provider === 'kimi' && name === 'balance' ? t('codingPlanWindowBalance') + ' ' + win.text : win.text
     }
 
-    function codingPlanWindowEntries(windows, provider) {
+    function codingPlanWindowEntries(windows, provider, config) {
+      if (provider === 'qwen' && config?.qwenQuotaUnit !== 'both' && config?.qwenQuotaUnit) {
+        const isCredit = key => /credits$/i.test(key) || key === 'addon'
+        const entries = Object.entries(windows ?? {})
+        if (config.qwenQuotaUnit === 'percent') windows = Object.fromEntries(entries.filter(([name]) => !isCredit(name)))
+        else if (entries.some(([name]) => isCredit(name))) windows = Object.fromEntries(entries.filter(([name]) => isCredit(name)))
+      }
       // Older host snapshots include the localized label in the Kimi amount.
       if (provider === 'kimi' && typeof windows?.balance?.text === 'string') {
         const amount = windows.balance.text.replace(/^\s*(?:余额|Balance)\s*[:：]?\s*(?=[¥￥$])/i, '')
@@ -3329,7 +3324,7 @@
       if (!rowDef) return null
       const title = [t(rowDef.labelKey), live?.accountLabel].filter(Boolean).join(' · ')
       const windows = live?.windows !== null && typeof live?.windows === 'object' ? live.windows : {}
-      const entries = codingPlanWindowEntries(windows, id)
+      const entries = codingPlanWindowEntries(windows, id, state.config)
       if (live?.status !== 'ok' || entries.length === 0) return codingPlanPlaceholder(id, title, live, t, wide, refresh)
       const pctOf = win => win !== null && typeof win === 'object' && typeof win.percent === 'number'
         ? Math.max(0, Math.min(100, Math.round(Number(win.percent) || 0))) : null
@@ -3402,6 +3397,17 @@
     // (ok/partial/stale;error/loading/off 留在设置页展示)才出卡;行渲染复用 MiniMax
     // 卡(已用口径,≥80 warn / ≥100 over);多账号时行标签加 Provider 前缀,行数上限 4
     // 防撑爆;仅有 credits 无窗口的账号(如 WorkBuddy)退化为文本行。
+    function gatewayWindowReading(win, direction, t, display) {
+      if (display === 'percent' && Number.isFinite(win.percent)) return null
+      if (display === 'remaining' || display === 'used') direction = display
+      if (win.creditRemaining == null) return win.reading
+      const remaining = direction === 'remaining' || win.creditUsed == null
+      const amount = remaining ? win.creditRemaining : win.creditUsed
+      const pair = amount.toLocaleString(undefined, { maximumFractionDigits: 2 })
+        + (win.creditLimit == null ? '' : ' / ' + win.creditLimit.toLocaleString(undefined, { maximumFractionDigits: 2 }))
+      return t(remaining ? 'customBalanceRemaining' : 'quotaCreditsUsed', { amount: pair })
+    }
+
     function GatewayQuotaBox(props) {
       const hoverProps = useQuotaHoverRefresh()
       const { source, snapshot, state, wide, api, focusProvider, grouped, routePending } = props
@@ -3431,7 +3437,8 @@
         for (const win of account.windows) {
           if (rows.length >= maxRows) break
           const name = prefix(account) + (labelOf(win.label) || codingPlanWindowLabel(win.id, t))
-          rows.push(win.reading ? { name, text: labelOf(win.reading) } : { win, name, view: miniMaxRow(name, win, direction, t) })
+          const reading = gatewayWindowReading(win, direction, t, source.countDisplay)
+          rows.push(reading ? { name, text: labelOf(reading) } : { win, name, view: miniMaxRow(name, win, direction, t) })
         }
         if (account.windows.length === 0 && account.credits != null) {
           const c = account.credits
@@ -3520,7 +3527,7 @@
           return provider && (provider.startsWith(target + '-') || target.startsWith(provider + '-'))
         })
         nodes.push(el(GatewayQuotaBox, { key: 'gateway:' + source.id, source, snapshot: live, state, wide, api,
-          focusProvider: match?.provider, sessionId: follow?.id, routePending: routed && !match }))
+          focusProvider: match?.provider, sessionId: follow?.id, routePending: routed && !match && !live.magpieAccounts?.some(account => gwFocusKey(account.provider) === target) }))
       }
       return nodes
     }
@@ -3631,7 +3638,7 @@
         for (const rowDef of CODING_PLAN_ROWS) for (const live of [state.codingPlans?.[rowDef.id], ...(state.codingPlans?.[rowDef.id]?.accountQuotas ?? [])]) {
           if (!quotaInComposer(config.codingPlans?.[rowDef.id], strip, 'plans') || !live || live.status !== 'ok') continue
           const windows = live.windows !== null && typeof live.windows === 'object' ? live.windows : {}
-          const allEntries = codingPlanWindowEntries(windows, rowDef.id)
+          const allEntries = codingPlanWindowEntries(windows, rowDef.id, config)
           const groups = rowDef.id === 'factory'
             ? [allEntries.filter(([name]) => !name.startsWith('core_')), allEntries.filter(([name]) => name.startsWith('core_'))]
             : [allEntries]
@@ -3653,7 +3660,7 @@
               + (pct === null ? (typeof win?.text === 'string' ? win.text : '—') : pct + '%') + reset)
             if (pct === null) {
               // 文本窗口(余额等无百分比的量):以文本段展示,不占进度条名额。
-              if (strip.planAmounts !== false) segs.push({ name, pct: null, text: codingPlanWindowText(rowDef.id, name, win, t) })
+              if (strip.planAmounts !== false || rowDef.id === 'qwen' && config.qwenQuotaUnit === 'credits') segs.push({ name, pct: null, text: codingPlanWindowText(rowDef.id, name, win, t) })
               continue
             }
             if (shown >= (rowDef.id === 'factory' ? 3 : 2)) continue

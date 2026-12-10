@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+
+## [1.9.107] - 2026-12-09
+
+- Magpie 额度卡可调整账号和额度项目的显示顺序，隐藏指定项目，选择剩余量、已用量或百分比。合并 WorkBuddy 时，同时显示各账号都有读数的套餐积分和附加积分。只有余额的账户保留余额，会话金额可单独设为两位小数。感谢 @gakaks 提供不同供应商的卡片截图，@842840076 补充国内与国际账号的显示需求。[#652](https://github.com/Han-1413141/dsh-cost-meter/issues/652)
+- 千问官方 CLI 只有月度百分比时，插件从当前个人套餐规格读取月总额，换算剩余 Credits 并标明估算。套餐卡可选百分比、Credits 或两者。会话和每轮费用可改用本地抵扣率估算 Credits，缺少费率时显示“—”。感谢 @Blue-gun 提供脱敏 CLI 响应和显示方案。[#653](https://github.com/Han-1413141/dsh-cost-meter/issues/653)
+- 复制自定义价格模板时保留峰谷单价并启用对应计费模式。已有固定价记录若带有峰谷单价，编辑器显示实际状态，可直接勾选启用。感谢 @Blue-gun 提供复现步骤、落盘记录和峰时金额对照。[#654](https://github.com/Han-1413141/dsh-cost-meter/issues/654)
+- 接入 @Seramys 提交的 dshq 静态检查。双语 README 的徽章链接到检查结果，工作流只读访问仓库。[PR #658](https://github.com/Han-1413141/dsh-cost-meter/pull/658)
+
+## [1.9.106] - 2026-12-07
+
+- MiniMax-M4 现可在 MiniMax 直连、`minmax` 别名和 Trae 中显示 API 等价费用。每百万 token 的输入、缓存读取、输出分别为 $0.80、$0.05、$3.10，国内为 ¥5、¥0.30、¥20。感谢 @Luckyre 报告问题、提供复现并实现双币种定价和存量迁移。[问题 #649](https://github.com/Han-1413141/dsh-cost-meter/issues/649) · [贡献 PR #650](https://github.com/Han-1413141/dsh-cost-meter/pull/650)
+- 对比 v1.9.105，在 18 个厂商或渠道的价表中新增 122 条、更新 49 条。GLM-5.4、Step 5、Qwen4-35B-A3B、Amazon Ergo 和 SubQ Savant 1.4 已有按渠道区分的报价。OpenCode Go、Zen、OpenDesign 和 OpenRouter 使用各自公布的价格。
+- GPT-5.6 Sol、Gemini 4 Argon 等模型按调用日期选择费率。Gemini 2.5 Pro 自 12 月 1 日按 Gemini 3.8 Flash 计费。MiniMax M3 支持美元及人民币长上下文档位，价格设置显示当前生效的金额。
+- 这 171 条记录中，137 条可按 token 计算，34 条列明其他计量单位、所需用量或缺少公开直连单价的情况。渠道未公布调价时间时，此版以 12 月 7 日为新快照日期。升级保留自定义价格、停用项及已记费用。
+
+## [1.9.105] - 2026-12-07
+
+- 会话费用明细和计费统计按显示货币及所设小数位显示金额。只有四舍五入后会变为零的非零费用才增加位数。矩形图按整次会话计算占比，图例合计为 100.0%，小色块可展开查看名称、金额和占比。感谢 @nimeizina 提供人民币换算示例、逐项定位和图表改进建议。[#638](https://github.com/Han-1413141/dsh-cost-meter/issues/638) · [#639](https://github.com/Han-1413141/dsh-cost-meter/issues/639)
+- Magpie 网关可逐个显示或隐藏账号，也可合并所选 WorkBuddy 账号的积分。已用与剩余随显示设置切换，套餐、附加积分和总积分分别展示，合计只计算一次。感谢 @gakaks 提供额度卡截图和多账号需求。[#642](https://github.com/Han-1413141/dsh-cost-meter/issues/642)
+- 新增 OpenKodo 订阅额度。在「费用 → 额度」启用 OpenKodo 并填写 API Key，可查看 5 小时、7 天和月度用量及各自的重置时间。感谢 @kongxiangyiren 提供官方接口和脱敏响应。[#645](https://github.com/Han-1413141/dsh-cost-meter/issues/645)
+- 修复重载费用插件时，原生网页搜索和抓取处理函数的清理回调留在宿主服务上的问题。感谢 @alpha-beta-eta 从源码定位了未释放的 Cordis effect。[#643](https://github.com/Han-1413141/dsh-cost-meter/issues/643)
+- 已用 dsh-codex-subscription 3.2.39 的 npm 发布包验证额度查询、账号切换、强制刷新及授权失效恢复，并更新兼容基线。[#641](https://github.com/Han-1413141/dsh-cost-meter/issues/641)
+- 适配 billion-context 0.1.219 拆分后的代理和原生模块。费用记录继续覆盖模型调用、摘要压缩和重试，已用原版 npm 包验证两个插件按不同顺序启动时均能记账。[#647](https://github.com/Han-1413141/dsh-cost-meter/issues/647)
+- 新增原生 SuperGrok 额度来源：在「费用 → 额度」添加后通过浏览器 OAuth 登录一个 Grok 账号，显示上游返回的额度窗口、重置时间与套餐档位。授权只保存在 DSH 凭据库的结构化记录中，令牌自动刷新，退出即清除；不注册模型或推理渠道。显式 `supergrok` / `grok` 订阅渠道按 Plan 归类，普通 `xai` API 渠道仍按量计费。启用后不再与 dsh-plugin-subscriptions 来源重复显示 Grok 账号。OAuth 与额度解析行为参考 [V1ki/dsh-plugin-subscriptions](https://github.com/V1ki/dsh-plugin-subscriptions)（MIT）。感谢 @JoeShi 实现并在 DSH Desktop 验证单账号查询。[#644](https://github.com/Han-1413141/dsh-cost-meter/pull/644) · [SuperGrok 说明](docs/supergrok-quota.md)
+
 ## [1.9.104] - 2026-12-04
 
 - 修复其他流监听器直接返回结果时，当前轮有用量但日账漏记的问题。新增 `restore-day`，可从会话日志按日期和模型预览、备份并补录缺失用量。感谢 @zjdmyyzyq-stack 提供宿主版本、时间线及会话日志与账本的对照。[#635](https://github.com/Han-1413141/dsh-cost-meter/issues/635)

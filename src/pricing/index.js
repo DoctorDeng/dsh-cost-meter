@@ -395,8 +395,8 @@ window.__ModuleLoader__.load({
             onCommit: number => onChange(withRateFactors(value, tier, [field], number)) })))
     }
 
-    function PeakPriceEditor({ value, onChange, locale, defaults, t, priceEditor, label = '', currency = value.currency }) {
-      const en = locale === 'en', enabled = value.billingMode === 'deepseek-peak' || !!(value.peak || value.offPeak)
+    function PeakPriceEditor({ value, onChange, locale, defaults, t, priceEditor, label = '', currency = value.currency, billingMode = value.billingMode }) {
+      const en = locale === 'en', enabled = ['deepseek-peak', 'utc-peak'].includes(billingMode)
       const base = Object.fromEntries(rateFields.map((field, index) => [field, rawRate(value, field) ?? (index < 3 ? 0 : null)]).filter(([, number]) => number !== null))
       return el('details', { className: 'cm-custom-more' }, el('summary', null, en ? 'Peak / off-peak pricing' : '峰谷价格与时段'),
         el('label', { className: 'cm-check' }, el('input', { type: 'checkbox', checked: enabled, onChange: e => {
@@ -411,6 +411,7 @@ window.__ModuleLoader__.load({
           else { delete next.peak; delete next.offPeak }
           onChange(next)
         } }), en ? 'Enable peak / off-peak prices' : '启用峰谷价格'),
+        !enabled && (value.peak || value.offPeak) ? el('p', { className: 'cm-hint' }, en ? 'Saved peak rates are inactive. Enable them to use the existing values.' : '当前按基础价计费。勾选后使用已保存的峰谷单价。') : null,
         enabled ? el(Fragment, null, ...['peak', 'offPeak'].map(tier => {
           const title = tier === 'peak' ? (en ? 'Peak' : '峰价') : (en ? 'Off-peak' : '谷价')
           return el('fieldset', { key: tier, 'data-price-tier': tier }, el('legend', null, title),
@@ -476,7 +477,7 @@ window.__ModuleLoader__.load({
       const { priceFactor } = priceEditor
       const fields = [['cacheMiss', en ? 'Input · cache miss' : '输入 · 未命中缓存'], ['cacheHit', en ? 'Cached input' : '缓存读取'], ['output', en ? 'Output' : '输出'], ['cacheWrite', en ? 'Cache write' : '缓存写入'], ['reasoning', en ? 'Separate reasoning' : '单独推理费用']]
       const field = ([key, title]) => el(RateField, { key, value, field: key, title, label: label + ' · ' + title, locale, currency: value.currency, priceEditor, t, onChange })
-      const tiers = [['base', en ? 'Base' : '基础价'], ...(['peak', 'offPeak'].filter(tier => value[tier]).map(tier => [tier, tier === 'peak' ? (en ? 'Peak' : '峰价') : (en ? 'Off-peak' : '谷价')])), ...(value.longContext ? [['longContext', en ? 'Long context' : '长上下文']] : [])]
+      const tiers = [['base', en ? 'Base' : '基础价'], ...(['peak', 'offPeak'].filter(tier => ['deepseek-peak', 'utc-peak'].includes(value.billingMode) && value[tier]).map(tier => [tier, tier === 'peak' ? (en ? 'Peak' : '峰价') : (en ? 'Off-peak' : '谷价')])), ...(value.longContext ? [['longContext', en ? 'Long context' : '长上下文']] : [])]
       return el('fieldset', { className: 'cm-custom-price', 'aria-label': label + (en ? ' · Custom price' : ' · 自定义价格') },
         el('legend', null, en ? 'Custom price · per 1M tokens' : '自定义价格 · 每百万 Token'),
         templates.length ? el('div', { className: 'cm-field' },
@@ -486,7 +487,9 @@ window.__ModuleLoader__.load({
             placeholder: en ? 'Select a custom price' : '选择已配置自定义价格的模型', locale,
             onChange: key => {
               const source = templates.find(option => option.value === key)
-              setTemplate(source ? { key, price: structuredClone(source.price) } : null)
+              const price = source && structuredClone(source.price)
+              if (price && (price.peak || price.offPeak) && (!price.billingMode || price.billingMode === 'flat')) price.billingMode = 'deepseek-peak'
+              setTemplate(price ? { key, price } : null)
             },
           }),
           template ? el('div', { className: 'cm-buttons' },
@@ -584,7 +587,7 @@ window.__ModuleLoader__.load({
             else next[key] = value
             if (value === '__custom__' && !pricesNow.custom?.[key]) {
               const split = key.indexOf(':'), resolved = resolveClientPrice(key.slice(0, split), key.slice(split + 1), { ...config, ...draft })
-              const entry = resolved.entry ?? {}, custom = { ...entry, currency: resolved.currency ?? 'USD', billingMode: entry.billingMode === 'deepseek-peak' ? 'deepseek-peak' : 'flat', ...priceEditor?.priceMultiplierSettings(entry),
+              const entry = resolved.entry ?? {}, custom = { ...entry, currency: resolved.currency ?? 'USD', billingMode: entry.billingMode === 'utc-peak' ? 'utc-peak' : resolved.billingMode ?? 'flat', ...priceEditor?.priceMultiplierSettings(entry),
                 cacheMiss: entry.cacheMiss ?? entry.input ?? 0, cacheHit: entry.cacheHit ?? entry.cachedInput ?? entry.cacheMiss ?? entry.input ?? 0, output: entry.output ?? 0,
                 ...(entry.cacheWrite !== undefined ? { cacheWrite: entry.cacheWrite } : {}), ...(entry.reasoning !== undefined ? { reasoning: entry.reasoning } : {}) }
               delete custom.unpriced
@@ -719,19 +722,20 @@ window.__ModuleLoader__.load({
         el('span', { title: t(entry.separateMultipliers ? 'priceMultiplySingle' : 'priceMultiplyAll') }, t('priceMultiplyHint')))
     }
 
+    function editablePrice(raw, priceAt) {
+      const next = { ...priceAt(raw) }
+      if (Array.isArray(raw.rateHistory)) {
+        const past = raw.rateHistory.filter(period => Date.parse(period.before) <= Date.now())
+        if (past.length > 0) next.rateHistory = past
+        else delete next.rateHistory
+      }
+      return next
+    }
+
     function PriceCard(props) {
       const { modelId, entry: rawEntry, isDefault, draft, setDraft, t, priceEditor } = props
       const { priceAt, normalizeClientTier } = priceEditor
       const entry = priceAt(rawEntry)
-      const editablePrice = raw => {
-        const next = { ...priceAt(raw) }
-        if (Array.isArray(raw.rateHistory)) {
-          const past = raw.rateHistory.filter(period => Date.parse(period.before) <= Date.now())
-          if (past.length > 0) next.rateHistory = past
-          else delete next.rateHistory
-        }
-        return next
-      }
       const write = next => {
         const prices = isDefault ? { ...draft.prices, default: next }
           : { ...draft.prices, models: { ...draft.prices.models, [modelId]: next } }
@@ -739,7 +743,7 @@ window.__ModuleLoader__.load({
       }
       const setTier = (tierKey, field, value, factor) => {
         const raw = isDefault ? draft.prices.default : draft.prices.models[modelId]
-        const next = editablePrice(raw ?? { cacheHit: 0, cacheMiss: 0, output: 0 })
+        const next = editablePrice(raw ?? { cacheHit: 0, cacheMiss: 0, output: 0 }, priceAt)
         const tier = tierKey === 'base' ? next : { ...(next[tierKey] ?? (value === null ? {} : normalizeClientTier(next))) }
         // 可选写入价清空后恢复读取价；显式 0 保留。基础价其余三项忽略清空。
         if (value === null) delete tier[field]
@@ -796,7 +800,9 @@ window.__ModuleLoader__.load({
      *  OpenRouter 条目若价格已偏离同步基线,标注「已自定义」并提供交回自动同步的入口。
      *  锁定判定由宿主下发(state.priceLockIds,与刷新跳过覆盖同源),前端不自行推断。 */
     function ProviderPriceCard(props) {
-      const { provider, modelId, entry, draft, setDraft, t, api, lockedIds, releaseDisabled, priceEditor } = props
+      const { provider, modelId, entry: rawEntry, draft, setDraft, t, api, lockedIds, releaseDisabled, priceEditor } = props
+      const entry = priceEditor.priceAt(rawEntry)
+      const baseCurrency = rawEntry.currency ?? 'USD'
       const locked = Array.isArray(lockedIds) && lockedIds.includes(modelId)
       const [releasing, setReleasing] = useState(false), [lockError, setLockError] = useState('')
       const releaseLock = async () => {
@@ -815,7 +821,7 @@ window.__ModuleLoader__.load({
       const setNum = (field, value, factor) => {
         if (draft === null) return
         const models = { ...((draft.prices.providers ?? {})[provider]?.models ?? {}) }
-        models[modelId] = { ...(models[modelId] ?? {}), [field]: Math.max(0, value) }
+        models[modelId] = { ...editablePrice(models[modelId], priceEditor.priceAt), [field]: Math.max(0, value) }
         if (value === null) delete models[modelId][field]
         // Canonical aliases may be present in imported price tables.
         if (field === 'input') delete models[modelId].cacheMiss
@@ -827,7 +833,7 @@ window.__ModuleLoader__.load({
         if (draft === null) return
         const models = { ...((draft.prices.providers ?? {})[provider]?.models ?? {}) }
         const current = models[modelId] ?? {}
-        models[modelId] = { ...current, cny: { ...current.cny, [field]: Math.max(0, value) } }
+        models[modelId] = { ...current, cny: { ...editablePrice(current.cny, priceEditor.priceAt), [field]: Math.max(0, value) } }
         if (value === null) delete models[modelId].cny[field]
         setPriceFactor(models[modelId], 'cny.' + field, factor)
         writeModels(models)
@@ -841,7 +847,7 @@ window.__ModuleLoader__.load({
       return el('div', { className: 'cm-price-card' },
         el('div', { className: 'cm-price-head' },
           el('span', { className: 'cm-price-name' }, modelId),
-          el('span', { className: 'cm-price-unit' }, entry.cny ? 'USD / CNY' : 'USD'),
+          el('span', { className: 'cm-price-unit' }, entry.cny ? 'USD / CNY' : baseCurrency),
           el(Fragment, null,
             entry?.unpriced === true ? el('span', { className: 'cm-price-legacy' }, t('catalogUnpriced')) : null,
             locked ? el('span', { className: 'cm-price-locked', title: t('priceLockHint') }, t('priceLockBadge')) : null,
@@ -857,15 +863,15 @@ window.__ModuleLoader__.load({
               el('span', null, ''),
               el('span', null, t('flatInput')), el('span', null, t('flatCached')), el('span', null, t('flatCacheWrite')), el('span', null, t('flatOutput'))),
             el('div', { className: 'cm-price-row' },
-              el('span', null, 'USD'),
+              el('span', null, baseCurrency),
               // 第三方三桶为必填计价结构:清空不提交(保留原值),避免误清成 0 价免费。
               ...['cacheMiss', 'cacheHit', 'cacheWrite', 'output'].map(field => el(Fragment, { key: field },
-                priceInput(priceEditor, entry, entry, 'base', field, 'USD', t, (v, factor) => setNum({ cacheMiss: 'input', cacheHit: 'cachedInput' }[field] ?? field, v, factor))))),
+                priceInput(priceEditor, entry, entry, 'base', field, baseCurrency, t, (v, factor) => setNum({ cacheMiss: 'input', cacheHit: 'cachedInput' }[field] ?? field, v, factor))))),
             entry?.cny ? el('div', { className: 'cm-price-row' },
               el('span', null, 'CNY'),
               ...['cacheMiss', 'cacheHit', 'cacheWrite', 'output'].map(field => el(Fragment, { key: field },
-                priceInput(priceEditor, entry, entry.cny, 'cny', field, 'CNY', t, (v, factor) => setCny(field, v, factor))))) : null,
-            multiplierOptions(entry, t, separate => writeModels({ ...draft.prices.providers[provider].models, [modelId]: { ...entry, separateMultipliers: separate, multipliers: {} } }))))
+                priceInput(priceEditor, entry, priceEditor.priceAt(entry.cny), 'cny', field, 'CNY', t, (v, factor) => setCny(field, v, factor))))) : null,
+            multiplierOptions(entry, t, separate => writeModels({ ...draft.prices.providers[provider].models, [modelId]: { ...rawEntry, separateMultipliers: separate, multipliers: {} } }))))
     }
 
     function Catalog({ state, draft, setDraft, t, locale, rpc, api, hasUnsavedChanges, priceEditor }) {
@@ -913,7 +919,7 @@ window.__ModuleLoader__.load({
                     ? el(PriceCard, { modelId: name, entry, isDefault: model === '__default__', draft, setDraft, t, priceEditor })
                     : el(ProviderPriceCard, { provider: id, modelId: model, entry, draft, setDraft, t, api, priceEditor,
                       lockedIds: id === 'openrouter' ? state.priceLockIds ?? [] : [], releaseDisabled: id === 'openrouter' && hasUnsavedChanges() }),
-                    el(PeakPriceEditor, { value: entry, locale, t, priceEditor, label: name, currency, defaults: prices.providers?.[id]?.peakWindows ?? draft.peakWindows, onChange: value => {
+                    el(PeakPriceEditor, { value: entry, billingMode: entry.billingMode ?? ((entry.peak || entry.offPeak) && (id === 'deepseek' || ['peakSchedule', 'peakWindows', 'peakHolidays'].some(key => entry[key] !== undefined || tables[id][key] !== undefined)) ? 'deepseek-peak' : 'flat'), locale, t, priceEditor, label: name, currency, defaults: prices.providers?.[id]?.peakWindows ?? draft.peakWindows, onChange: value => {
                       const next = id === 'deepseek' ? { ...prices, ...(model === '__default__' ? { default: value } : { models: { ...prices.models, [model]: value } }) }
                         : { ...prices, providers: { ...prices.providers, [id]: { ...prices.providers[id], models: { ...prices.providers[id].models, [model]: value } } } }
                       setDraft({ ...draft, prices: next })
