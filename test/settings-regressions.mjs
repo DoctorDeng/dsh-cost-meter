@@ -63,6 +63,7 @@ vm.runInNewContext(readFileSync(new URL('../src/pricing/index.js', import.meta.u
 pricing = factory(name => name === 'react' ? react : {})
 const displaySource = readFileSync(new URL('../src/display/index.js', import.meta.url), 'utf8')
   .replace('/* DISPLAY_NATIVE_SOURCE */', readFileSync(new URL('../src/display/native.js', import.meta.url), 'utf8'))
+  .replace('/* DISPLAY_CONTROLS_SOURCE */', () => readFileSync(new URL('../src/display/controls.js', import.meta.url), 'utf8'))
   .replace('return { mount, DisplaySettings }', 'return { DetailedSettings }')
 vm.runInNewContext(displaySource, { window: { __ModuleLoader__: { load: value => { factory = value.factory } } } })
 display = factory(name => name === 'react' ? react : {})
@@ -167,6 +168,16 @@ for (const locale of ['zh', 'en']) {
     assert.equal(button(render(), t('loginCodingPlan')), undefined, 'an unsaved source switch cannot expose a stale login action')
     state.config = draft
     assert.equal(button(render(), t('loginCodingPlan')), undefined, 'local mode never offers Bailian login')
+    nodes(render()).find(node => node.props.className === 'cm-collapse-h').props.onClick()
+    const source = nodes(render()).find(node => node.type === 'select' && node.props.value === 'local')
+    assert.ok(nodes(source).some(node => node.props.value === 'aliyun-ak'))
+    source.props.onChange({ target: { value: 'aliyun-ak' } })
+    state.config = draft = roundTrip(draft)
+    assert.equal(draft.codingPlans.qwen.quotaSource, 'aliyun-ak')
+    const akCard = render()
+    assert.equal(button(akCard, t('loginCodingPlan')), undefined)
+    assert.match(textOf(akCard), /modelstudio\.cn-beijing\.aliyuncs\.com/)
+    assert.match(textOf(akCard), /ALIBABA_CLOUD_ACCESS_KEY_SECRET/)
   }
   {
     let draft = roundTrip({ locale, codingPlans: { minimax: { enabled: true } } })

@@ -56,6 +56,41 @@ for (const shape of [state, { members: [{ id: 'lead', role: 'lead' }, { id: 'mat
   near(daily[0].cost, stats.totals.cost)
 }
 assert.equal(directoryReads, 1, 'all entry points share the recent directory')
+// New hosts publish the Team mode and the parent-owned catalog separately.
+const catalog = [
+  { id: 'mate', mode: 'continuable' }, { id: 'mate', mode: 'continuable' },
+  { id: 'fork', mode: 'continuable' }, { id: 'foreign', mode: 'continuable' },
+  { id: 'external', mode: 'external' }, { id: 'once', mode: 'one-shot' },
+  { id: 'lead', mode: 'continuable' }, null,
+]
+const currentHeaders = [...headers, { id: 'external', parentSession: 'lead', origin: 'subagent' },
+  { id: 'once', parentSession: 'lead', origin: 'subagent' }, { id: 'another', parentSession: 'once', origin: 'subagent' }]
+let enabled = true, stoppedKey
+const current = { get: name => ({
+  sessions, sessionQuery: { listSessions: async () => currentHeaders },
+  sessionProjections: {
+    getProjections(subject, keys) {
+      assert.equal(keys.length, 1)
+      const meta = { [keys[0]]: { error: keys[0] === stoppedKey } }
+      if (keys[0] === 'agentTeam') return { values: { agentTeam: { enabled, tasks: [] } }, meta }
+      assert.equal(subject.id, 'lead')
+      assert.deepEqual(keys, ['subagentCatalog'])
+      return { values: { subagentCatalog: catalog }, meta }
+    },
+    snapshot() { throw Error('prefer the current projection API') },
+  },
+})[name] }
+assert.deepEqual([...await sessionCostIds(ledger, current, 'lead')].sort(), expectedScope)
+near((await getSessionCost(ledger, current, 'lead')).subagents.cost, .21590655)
+assert.deepEqual([...await sessionCostIds(ledger, current, 'mate')], ['mate'])
+for (stoppedKey of ['agentTeam', 'subagentCatalog']) {
+  assert.deepEqual([...await sessionCostIds(ledger, current, 'lead')], ['lead'], 'ignore stale ' + stoppedKey)
+}
+stoppedKey = undefined
+enabled = false
+assert.deepEqual([...await sessionCostIds(ledger, current, 'lead')], ['lead'])
+const allChildren = { ...ledger, config: { ...ledger.config, includeSubagentCost: true } }
+assert.deepEqual([...await sessionCostIds(allChildren, current, 'lead')].sort(), ['another', 'external', 'lead', 'mate', 'nested', 'once'])
 projection = { ...state, members: [...state.members, ...state.members, { id: 'lead' }, { id: '' }, null, { id: 'fork' }, { id: 'foreign' }] }
 assert.deepEqual([...await sessionCostIds(ledger, ctx, 'lead')].sort(), expectedScope, 'deduplicate and exclude self, invalid, ordinary fork and foreign members')
 for (const bad of [undefined, {}, { ...state, id: 'other-lead' }, { ...state, id: 'other-lead', members: [{ id: 'lead', role: 'lead' }, { id: 'mate', role: 'teammate' }] },

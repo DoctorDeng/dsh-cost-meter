@@ -230,12 +230,14 @@
                 ...(typeof e.showInComposer === 'boolean' ? { showInComposer: e.showInComposer } : {}),
                 refreshMinutes: typeof e.refreshMinutes === 'number' && Number.isFinite(e.refreshMinutes) ? e.refreshMinutes : 15,
                 apiKey: typeof e.apiKey === 'string' ? e.apiKey : '',
+                // 月费与币种(issue #662):未填月费的条目不带这两个键。
+                ...(typeof e.monthlyFee === 'number' && Number.isFinite(e.monthlyFee) && e.monthlyFee > 0 ? { monthlyFee: e.monthlyFee, feeCurrency: e.feeCurrency === 'USD' ? 'USD' : 'CNY' } : {}),
                 ...(id === 'minimax' ? { baseUrl: typeof e.baseUrl === 'string' ? e.baseUrl : '' } : {}),
                 ...(id === 'factory' ? { orgId: typeof e.orgId === 'string' ? e.orgId : '', factoryPool: ['core', 'both'].includes(e.factoryPool) ? e.factoryPool : 'standard' } : {}),
                 ...(id === 'workbuddy' ? { accountScope: e.accountScope ?? 'current', accountIds: Array.isArray(e.accountIds) ? e.accountIds : [], ...(typeof e.accountSource === 'string' ? { accountSource: e.accountSource } : {}) } : {}),
                 ...(id === 'trae' ? { editionScope: ['auto', 'cn', 'enterprise', 'ai'].includes(e.editionScope) ? e.editionScope : 'auto' } : {}),
                 ...(id === 'opendesign' ? { workspaceId: typeof e.workspaceId === 'string' ? e.workspaceId : '' } : {}),
-                ...(id === 'qwen' ? { quotaSource: ['cli', 'bailian'].includes(e.quotaSource) ? e.quotaSource : 'local' } : {}),
+                ...(id === 'qwen' ? { quotaSource: ['cli', 'bailian', 'aliyun-ak'].includes(e.quotaSource) ? e.quotaSource : 'local' } : {}),
                 // SCNet / 千问本地计量字段(issue #26/#78):其余厂商无此键,缺省剔除。
                 ...(typeof e.planCredits === 'number' && Number.isFinite(e.planCredits) && e.planCredits > 0 ? { planCredits: e.planCredits } : {}),
                 ...(typeof e.planStart === 'string' ? { planStart: e.planStart } : {}),
@@ -334,6 +336,8 @@
           plans: v.quotaStrip?.plans !== false,
           planAmounts: v.quotaStrip?.planAmounts !== false,
           ...(Object.hasOwn(v.quotaStrip ?? {}, 'promptSeen') ? { promptSeen: v.quotaStrip?.promptSeen === true } : {}),
+          // 横条跟随当前会话(issue #661):仅开启时带出,未开启的配置形状与之前一致。
+          ...(v.quotaStrip?.followSession === true ? { followSession: true } : {}),
         },
         usage: {
           position: v.usage?.position === 'general' || v.usage?.position === 'section' ? v.usage.position : 'cost',
@@ -457,7 +461,12 @@
                 .map(x => mapFields(x, ['t0', 't1', 'tokens', 'cost', 'pct', 'per1Tokens', 'per1Cost'], num0))
             }
           }
-          providers[id] = { windows, intervals }
+          // 月费回本(issue #662):只放行完整的记录,其余形状整体丢弃。
+          const pay = raw.feePayback
+          const feePayback = pay !== null && typeof pay === 'object' && typeof pay.window === 'string' && ['CNY', 'USD'].includes(pay.currency)
+            && ['fee', 'usedCost', 'usedMultiplier', 'fullCost', 'fullMultiplier'].every(k => numOrNull(pay[k]) !== null)
+            ? { window: pay.window, currency: pay.currency, ...mapFields(pay, ['fee', 'usedCost', 'usedMultiplier', 'fullCost', 'fullMultiplier'], numOrNull) } : null
+          providers[id] = { windows, intervals, ...(feePayback ? { feePayback } : {}) }
         }
       }
       return { generatedAt: num0(v.generatedAt), providers }
@@ -1473,6 +1482,22 @@
       if (typeof modelId === 'string' && modelId.normalize('NFKC').includes('/')) return routedPlanProviderLocal(provider, modelId)?.id ?? null
       return inferPlanProviderIdLocal(provider, modelId)
     }
+    // 当前会话所选模型所属的套餐(issue #661):沿用计费归属的判定(modelPlans 手工指定 → 渠道别名/名称)。
+    // 入参是会话的 modelSelection 投影,取 next、退回 lastUsed(与宿主提交消息时的取法一致);
+    // 尚未选定模型时返回 undefined(调用方不筛选),模型不属于任何套餐时返回 null(调用方隐藏全部套餐 chip)。
+    function sessionPlanIdOf(selection, config) {
+      const picked = selection?.next ?? selection?.lastUsed
+      if (typeof picked?.provider !== 'string' || !picked.provider.trim()) return undefined
+      const model = typeof picked.model === 'string' ? picked.model : ''
+      const plan = planProviderIdOfLocal(picked.provider, config, model)
+      const classes = config?.planBilling?.models
+      const override = classes?.[picked.provider + ':' + model] ?? (plan && classes?.[plan + ':' + model])
+      return override === 'api' ? null : plan
+    }
+    // 跟随当前会话时只保留当前套餐的 chip;预算 chip 不属于任何套餐,始终保留。
+    function sessionChipsOf(chips, planId) {
+      return planId === undefined ? chips : chips.filter(chip => chip.key === 'budget' || chip.plan === planId)
+    }
     function enabledPlanSetOfLocal(config) {
       if (Array.isArray(config?.planBilling?.autoProviders)) return new Set(config.planBilling.autoProviders)
       const out = new Set()
@@ -1822,72 +1847,6 @@
       }, [identity])
     }
 
-    function mergeSessionUsage(projection, snapshot, include, config) {
-      // The ledger owns retained spending; old/inherited projection tokens do not.
-      const base = snapshot ? snapshot.own : projection
-      if (!include || !snapshot?.subagentCount) return base
-      const extra = snapshot.subagents, out = { ...base }
-      for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'calls', 'cost', ...frozenMoneyFields]) out[key] = (base?.[key] ?? 0) + (extra?.[key] ?? 0)
-      out.apiCost = recordedApiCost(base, config) + moneyCostOf(extra)
-      for (const key of ['byModel', 'byProviderModel']) {
-        out[key] = { ...base?.[key] }
-        for (const [id, row] of Object.entries(extra?.[key] ?? {})) {
-          const combined = { ...out[key][id] }
-          combined.apiCost = moneyCostOf(combined) + moneyCostOf(row)
-          for (const field of ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'calls', 'cost', ...frozenMoneyFields]) combined[field] = (combined[field] ?? 0) + (row[field] ?? 0)
-          out[key][id] = combined
-        }
-      }
-      return out
-    }
-    function useSessionReady(props) {
-      const phase = props.useSession?.(session => session?.openState)
-      return phase == null || phase === 'open'
-    }
-    function useSessionUsage(props) {
-      const ready = useSessionReady(props)
-      const projection = props.useProjection ? props.useProjection('costUsage') : undefined
-      const state = props.useCost?.(s => s)?.state
-      const config = state?.config
-      const [snapshot, setSnapshot] = useState(null)
-      useProjectionRefresh(props, projection)
-      // Hosts may return a fresh projection object on every render (#284).
-      // Subscribe to billing values, never to that object's identity.
-      const projectionRevision = ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'calls', 'cost', 'apiCost'].map(key => projection?.[key] ?? '').join(':')
-      useEffect(() => {
-        if (!ready || !props.sessionId || !props.api?.getSessionCost) return
-        let active = true, pending = false
-        const refresh = async () => {
-          if (pending || (typeof document !== 'undefined' && document.hidden)) return
-          pending = true
-          try {
-            const value = await props.api.getSessionCost(props.sessionId)
-            if (active) setSnapshot({ id: props.sessionId, include: config?.includeSubagentCost === true, value })
-          } catch {
-            // Older hosts may not provide this RPC. Finish the loading state,
-            // retaining an existing ledger snapshot or the projection fallback.
-            if (active) setSnapshot(previous => previous?.id === props.sessionId && previous.include === (config?.includeSubagentCost === true) ? previous : { id: props.sessionId, include: config?.includeSubagentCost === true, value: null })
-          }
-          finally { pending = false }
-        }
-        void refresh()
-        const timer = config?.includeSubagentCost === true ? setInterval(refresh, 10000) : null
-        const onVisible = () => { if (!document.hidden) void refresh() }
-        if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onVisible)
-        return () => { active = false; if (timer !== null) clearInterval(timer); if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisible) }
-      }, [ready, props.sessionId, state?.meta?.now, projectionRevision, config?.includeSubagentCost])
-      const current = snapshot && snapshot.id === props.sessionId && snapshot.include === (config?.includeSubagentCost === true) ? snapshot : null
-      const saved = current?.value
-      return { usage: mergeSessionUsage(projection, saved, config?.includeSubagentCost || saved && saved.subagentCount > 0, config), config,
-        pending: !!props.sessionId && !!props.api?.getSessionCost && !current,
-        unrecorded: !!saved && !saved.found && !saved.subagentCount }
-    }
-
-    function sessionCostStatus(state) {
-      const en = resolveLocale(state.config) === 'en'
-      return state.pending ? (en ? 'Loading session cost…' : '正在读取本会话费用…') : state.unrecorded ? (en ? 'Session cost: no ledger records' : '本会话暂无账本记录') : !state.usage ? (en ? 'Session cost unavailable' : '本会话费用暂不可用') : ''
-    }
-
     function sessionCostParts(usage, config) {
       if (Number.isFinite(usage?.costCny) || Number.isFinite(usage?.costEur)) {
         const total = displayCostOf(usage, { ...config, showTotalWithPlan: true }), api = displayCostOf(usage, { ...config, showTotalWithPlan: false })
@@ -1951,6 +1910,8 @@
       }
       const fullLine = config ? t(splitPlan ? 'sessionLineSplit' : 'sessionLine', values) : status
       const modelDetail = config ? modelCostDetail(usage, config) : ''
+      const scopeLabel = config?.includeSubagentCost ? (en ? 'Includes subagents' : '含子代理')
+        : state.includesMembers ? (en ? 'Includes member costs' : '含成员费用') : (en ? 'Main session only' : '仅主会话')
       const label = costDetailsLabel(en)
       const compact = props.entryPosition === 'header' || config?.sessionCostCompact === true
       const lineKey = compact
@@ -1961,7 +1922,7 @@
       const warm = () => warmPage(props.api?.loadStatistics, { state: snapshot?.state, sessionId: props.sessionId })
       // 悬停详情走宿主官方 Tooltip(与官方统计 pill 一致的黑色气泡),不再用浏览器原生 title。
       return el(Fragment, null,
-        el(Tooltip, { portal: true, label: [fullLine, config?.includeSubagentCost ? (en ? 'Includes subagents' : '含子代理') : (en ? 'Main session only' : '仅主会话'), modelDetail].filter(Boolean).join('; '), side: 'top' },
+        el(Tooltip, { portal: true, label: [fullLine, scopeLabel, modelDetail].filter(Boolean).join('; '), side: 'top' },
           el('button', { type: 'button', className: 'cm-dp' + (props.entryPosition === 'header' ? ' cm-dp-header' : ''), 'aria-label': label, 'aria-haspopup': 'dialog', 'aria-expanded': open, onMouseEnter: warm, onFocus: warm, onClick: () => setOpenedId(props.sessionId) },
             el('span', { className: 'cm-dl' }, labelText))),
         dialog)
@@ -3546,6 +3507,7 @@
       clinepass: 'CP',
       scnet: 'SCNet',
       volcengine: 'Ark',
+      'volcengine-agent': 'Ark Agent',
       qwen: 'Qwen',
       mimo: 'MiMo',
       'baidu-coding': '千帆',
@@ -3578,6 +3540,12 @@
       // Hook 先于一切条件返回(React 规则):横条会因 state 缺失/开关关闭随时提前 return null。
       const [busyKey, setBusyKey] = useState(null)
       const [errs, setErrs] = useState({})
+      // 横条跟随当前会话(issue #661):读取会话当前所选模型所属的套餐。Hook 先于条件返回;
+      // 拿不到所选模型或宿主不支持该投影时为 undefined,此时不筛选,显示全部已启用的套餐。
+      let sessionPlanId
+      if (props.useProjection) {
+        try { sessionPlanId = sessionPlanIdOf(props.useProjection('modelSelection'), cfg) } catch { sessionPlanId = undefined }
+      }
       const state = costStore?.state
       const api = props.api
       if (!state) return null
@@ -3625,6 +3593,7 @@
               ? ' · ' + t('goResetAt', { time: new Date(win.resetsAt).toLocaleString() }) : ''
             chips.push({
               key: goQuota.accountId ? 'go@' + goQuota.accountId : 'go',
+              plan: 'go',
               label: 'Go ' + (goQuota.accountLabel ? goQuota.accountLabel + ' ' : '') + t(mainKey === 'rolling' ? 'goShortRolling' : mainKey === 'weekly' ? 'goShortWeekly' : 'goShortMonthly'),
               level,
               tip: goQuotaDetail(goQuota, config, t),
@@ -3672,6 +3641,7 @@
           if (segs.length === 0) continue
           chips.push({
             key: rowDef.id + (live.accountId ? '@' + live.accountId : '') + (group ? ':core' : ''),
+            plan: rowDef.id,
             label: vendor + (live.accountLabel ? ' · ' + live.accountLabel : '') + (rowDef.id === 'factory' ? group ? ' Core' : ' Standard' : ''),
             level: ['ok', 'warn', 'over'][worst],
             tip: detailParts.join('; '),
@@ -3692,6 +3662,7 @@
         const worst = Math.max(fivePct ?? 0, weekPct ?? 0)
         chips.push({
           key: 'codex',
+          plan: 'codex',
           label: 'Codex',
           level: worst >= 100 ? 'over' : worst >= 80 ? 'warn' : 'ok',
           tip: [t('codexQuotaTitle'), ...[['5h', fiveWin], [t('codingPlanRemain7d'), weekWin]].filter(([, win]) => win).map(([name, win]) =>
@@ -3705,7 +3676,9 @@
           ].filter(Boolean),
         })
       }
-      if (chips.length === 0) return null
+      // 跟随当前会话(issue #661):开关打开时只保留当前会话所用套餐的 chip,预算 chip 不受影响。
+      const shown = strip.followSession === true ? sessionChipsOf(chips, sessionPlanId) : chips
+      if (shown.length === 0) return null
       // 点击 chip 即刷新对应数据源(issue #52):budget → getState、go → Go 额度、
       // codex → 客户端重探 dsh-codex-connect(issue #59)、厂商 → 该家 Coding Plan 全部窗口
       // 一次刷新;busy 互斥防连点。
@@ -3722,7 +3695,7 @@
           .finally(() => setBusyKey(null))
       }
       return el('div', { className: 'cm-qstrip' },
-        chips.map(c => {
+        shown.map(c => {
           const busy = busyKey === c.key
           const err = errs[c.key]
           const direction = c.key === 'codex' ? 'remaining' : barDirectionOf(config, c.key === 'budget' || c.key === 'go' ? c.key : 'plan')
@@ -4084,7 +4057,10 @@
       const showBalanceBar = showBalance && config.balance?.showProgressBar === true && state.balance?.status === 'ok'
       const showCustomBalanceBar = showCustomBalance && config.balance?.showProgressBar === true
       const goMainKey = config.goQuota?.main === 'weekly' || config.goQuota?.main === 'monthly' ? config.goQuota.main : 'rolling'
-      const goOk = (config.goQuota?.enabled !== false)
+      // 侧栏已从当前会话读取模型。设置预览和没有模型的页面保留完整列表。
+      const planId = !preview && config.quotaStrip?.followSession ? sessionPlanIdOf({ next: session }, config) : undefined
+      const showPlan = id => planId === undefined || id === planId
+      const goOk = showPlan('go') && (config.goQuota?.enabled !== false)
         && (config.goQuota?.display === 'sidebar' || config.goQuota?.display === 'both')
         && state.goQuota?.status === 'ok' && state.goQuota?.[goMainKey] !== null
       // Coding Plan 按启用与显示位置展示；尚未查询或失败时保留原因和重试入口。
@@ -4093,15 +4069,16 @@
         .map(r => r.id)
         .filter(id => {
           const entry = config.codingPlans?.[id]
-          if (entry?.enabled !== true) return false
+          if (!showPlan(id) || entry?.enabled !== true) return false
           if (entry.display !== 'sidebar' && entry.display !== 'both') return false
           return entry.sidebarAfterSuccess !== true || state.codingPlans?.[id]?.status === 'ok' || state.codingPlans?.[id]?.accountQuotas?.length > 0
         })
-      const plansOn = sidebarPlanIds.length > 0 || Boolean(state.goQuota?.accountQuotas?.length && ['sidebar', 'both'].includes(config.goQuota?.display))
+      const showGo = goOk || showPlan('go') && state.goQuota?.accountQuotas?.length && ['sidebar', 'both'].includes(config.goQuota?.display)
+      const plansOn = sidebarPlanIds.length > 0
       // 网关额度侧边栏卡片(issue #96):按来源 display 门控,卡片本体见 GatewayQuotaBox。
       const gatewayNodes = gatewaySidebarCards(state, config, wide, api, session)
       // 启用后始终保留卡片,避免未登录/接口失败时没有提示和手动重试入口。
-      const codexOn = config.codexQuotaSidebar !== false && (config.codexQuotaEnabled === true || state.codexCompat?.enabled === true)
+      const codexOn = showPlan('codex') && config.codexQuotaSidebar !== false && (config.codexQuotaEnabled === true || state.codexCompat?.enabled === true)
       const budgetOn = (config.budget ?? {}).enabled === true && config.hideBudget !== true
       const showToday = config.sidebar !== false && config.hideTodayCost !== true
       const simple = config.sidebarSimple === true
@@ -4109,7 +4086,7 @@
       const peakConfig = showIcons ? iconsPeakConfig(config) : config
       const peakOn = peakView(peakConfig, Date.now()) !== null
       const modelsOn = config.sidebarModels?.enabled === true
-      if (!config.localSavings?.enabled && !modelsOn && !showBalance && !showCustomBalance && !goOk && !plansOn && !codexOn && !budgetOn && !showToday && !peakOn && gatewayNodes.length === 0) return null
+      if (!config.localSavings?.enabled && !modelsOn && !showBalance && !showCustomBalance && !showGo && !plansOn && !codexOn && !budgetOn && !showToday && !peakOn && gatewayNodes.length === 0) return null
       // 紧凑模式(侧边栏进度条样式):宽栏下各额度卡内部的时间段进度行排两列
       // (CSS 于 .cm-footer-stack.compact 生效);卡片本身与收起(rail)态维持原样。
       const compactWide = !simple && wide && config.sidebarStyle === 'compact'
@@ -4146,10 +4123,9 @@
       nodes.push(...(filterGateways ? filterGateways(gatewayNodes) : gatewayNodes))
       if (codexOn) nodes.push(el(CodexPlanBox, { key: 'codex', state, wide, api, preview }))
       // 上游 v1.9.x 多账户 Go 额度:accountQuotas 有值时逐账户追加 CodingPlanBox 行。
-      const goAccounts = ['sidebar', 'both'].includes(config.goQuota?.display) ? (state.goQuota?.accountQuotas ?? []) : []
-      const goOn = goOk || goAccounts.length > 0
+      const goAccounts = state.goQuota?.accountQuotas?.length ? state.goQuota.accountQuotas : []
       // fork 的 Go+预算合并卡只在单一 Go 账户时成立;多账户时让位给上游的逐账户布局。
-      if (goOn && budgetOn && wide && !simple && goAccounts.length === 0) {
+      if (showGo && budgetOn && wide && !simple && goAccounts.length === 0) {
         // 同时出现:合并为一张卡片(Go 在上、预算在下,细分隔线),各自保留预警色与自己的详细信息开关。
         const goView = goBoxBody(state, config, t)
         const budgetView = budgetBoxBody(state, config, t)
@@ -4160,7 +4136,7 @@
           el('div', { className: 'cm-bbox-divider' }),
           el('div', { 'data-cm-display': 'budget', className: 'cm-bbox-section' + (budgetView.level === 'ok' ? '' : ' ' + budgetView.level) }, budgetView.body)))
       } else {
-        if (goOn) nodes.push(el(Fragment, { key: 'go' },
+        if (showGo) nodes.push(el(Fragment, { key: 'go' },
           el(GoQuotaBox, { state, wide }), ...goAccounts.map(row => el(CodingPlanBox, { key: row.accountId, account: row, id: 'go', state, wide, api }))))
         if (budgetOn) nodes.push(el(BudgetBoxContent, { key: 'budget', state, wide, summary: simple && wide }))
       }

@@ -29,7 +29,9 @@ function load(source) {
   return factory(name => { assert.ok(name in modules, name); return modules[name] })
 }
 const rendererSource = readFileSync(req.resolve('@deepseek-ai/dsh-client-ui-renderer/client'), 'utf8')
-const { SlotErrorBoundary } = load(rendererSource.replace('exports.SlotRegistry = SlotRegistry;', 'exports.SlotErrorBoundary = SlotErrorBoundary; exports.SlotRegistry = SlotRegistry;'))
+const slotsClient = '@deepseek-ai/dsh-client-ui-slots/client'
+if (rendererSource.includes(slotsClient)) modules[slotsClient] = load(readFileSync(req.resolve(slotsClient), 'utf8'))
+const { SlotErrorBoundary } = load(rendererSource.replace(/exports\.SlotRegistry\s*=\s*SlotRegistry;/, 'exports.SlotErrorBoundary = SlotErrorBoundary; $&'))
 assert.equal(typeof SlotErrorBoundary, 'function', 'use the published host error boundary')
 const source = readdirSync('src/client').filter(n => n.endsWith('.js')).sort().map(n => readFileSync('src/client/' + n, 'utf8')).join('')
 const { DockLine } = load(source.replace('exports.apply = apply', 'exports.DockLine = DockLine; exports.apply = apply'))
@@ -66,11 +68,18 @@ try {
     assert.match(text(), /This session \$3/)
     assert.ok(dom.window.document.querySelector('.cm-dp'))
     assert.match(dom.window.document.querySelector('[data-tooltip]').dataset.tooltip, frozen ? /Includes subagents/ : /Main session only/)
+    if (!config.includeSubagentCost) {
+      await publish({ state: { config, meta: { now: 2 } } })
+      await act(async () => requests.shift().resolve({ ...ledger(own), subagentCount: 1, subagents: { ...usage, cost: 2, apiCost: 2 } }))
+      assert.match(text(), /This session \$5/)
+      assert.match(dom.window.document.querySelector('[data-tooltip]').dataset.tooltip, /Includes member costs/)
+    }
     await render('two')
     assert.match(text(), /Loading session cost/)
     assert.doesNotMatch(text(), /This session \$3/, 'switching sessions does not show the previous amount')
     await act(async () => requests.shift().resolve(ledger({ ...own, cost: 9, apiCost: 7 })))
     assert.match(text(), /This session \$7/)
+    assert.doesNotMatch(dom.window.document.querySelector('[data-tooltip]').dataset.tooltip, /Includes member costs/)
     await publish({ state: { config: { ...config, hideSessionCostDock: true }, meta: { now: 1 } } })
     assert.equal(!!dom.window.document.querySelector('.cm-dp'), entryPosition === 'header', 'explicit dock hiding is still respected')
     await publish({ state: { config, meta: { now: 1 } } })
@@ -80,7 +89,52 @@ try {
     await act(async () => root.render(null))
     assert.equal(listeners.size, 0)
   }
-  console.log('[ok] session cost startup: projection/ledger before config, RPC failure/recovery, frozen FX, session switching and explicit hiding; 8 real DOM/host-boundary scenarios')
+  // #670: stream updates arrive faster than the ledger RPC. Exercise a real
+  // React tree with the host boundary and a composer that stays mounted.
+  const requests = [], submissions = []
+  const api = { getSessionCost: id => new Promise(resolve => requests.push({ id, resolve })) }
+  const renderStream = (now, output, id = 'stream') => act(async () => {
+    const props = {
+      api, sessionId: id, entryPosition: 'dock',
+      useCost: pick => pick({ state: { config: { ...config, includeSubagentCost: false }, meta: { now } } }),
+      useProjection: () => ({ ...usage, output }),
+    }
+    root.render(h('form', { onSubmit: event => {
+      event.preventDefault()
+      submissions.push(event.currentTarget.elements.draft.value)
+    } },
+    h('input', { name: 'draft' }),
+    h('button', { type: 'submit' }, 'Send'),
+    h(SlotErrorBoundary, { slotKey: 'conversation.composer.dock', onEntryError: e => errors.push(e) }, h(DockLine, props))))
+  })
+  const entry = () => dom.window.document.querySelector('.cm-dp, .cm-dp-status')?.textContent
+  await renderStream(1, 1)
+  const draft = dom.window.document.querySelector('input')
+  draft.value = 'still editable'
+  for (let n = 2; n <= 25; n++) await renderStream(n, n)
+  assert.match(entry(), /Loading session cost/)
+  dom.window.document.querySelector('button[type="submit"]').click()
+  assert.deepEqual(submissions, ['still editable'])
+  await act(async () => requests[0].resolve(ledger(usage)))
+  assert.match(entry(), /This session \$3/, 'the first response survives newer state and projection revisions')
+  assert.equal(requests.length, 2, '24 revisions coalesce into one trailing read')
+  assert.equal(dom.window.document.querySelector('.cm-dp').type, 'button')
+  await renderStream(26, 25)
+  await renderStream(26, 26)
+  assert.match(entry(), /This session \$3/, 'refresh keeps the last confirmed amount visible')
+  await act(async () => requests[1].resolve(ledger({ ...usage, cost: 6, apiCost: 6 })))
+  assert.match(entry(), /This session \$6/)
+  assert.equal(requests.length, 3)
+  await renderStream(27, 27)
+  await renderStream(27, 27, 'other')
+  assert.match(entry(), /Loading session cost/)
+  await act(async () => requests[2].resolve(ledger({ ...usage, cost: 99, apiCost: 99 })))
+  assert.match(entry(), /Loading session cost/, 'an old session cannot publish or restart its queued read')
+  assert.deepEqual(requests.map(r => r.id), ['stream', 'stream', 'stream', 'other'])
+  await act(async () => requests[3].resolve(ledger({ ...usage, cost: 7, apiCost: 7 })))
+  assert.match(entry(), /This session \$7/)
+  assert.equal(errors.length, 0)
+  console.log('[ok] session cost startup: 8 DOM/host-boundary scenarios plus streaming, delayed RPC, composer submission and session switching')
 } finally {
   await act(async () => root.unmount())
   dom.window.close()

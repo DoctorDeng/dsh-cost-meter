@@ -39,6 +39,30 @@ near(data.lastCall.cost, .0023)
 near(data.lastCall.cost, costOf({ input: 100, cacheRead: 300, cacheWrite: 100, output: 200, reasoning: 50 }, { ...price, longContext: long }))
 near(data.lastCall.rows.reduce((sum, row) => sum + row.cost, 0), data.lastCall.cost)
 assert.equal(data.lastCall.longContext, false, 'the latest actual request uses its own input length, not current context length')
+// A rewind or a seeded agent keeps the parent's context, but has no paid call of its own yet.
+for (const origin of ['rewind', 'subagent']) {
+  const events = [...records, { seq: 2, type: 'session/end-seed', data: { inherited: origin === 'subagent' } }]
+  const child = { ...session, header: { origin, isSeeded: true, parentSession: 'one' },
+    inheritedEventCount: origin === 'rewind' ? 2 : undefined, snapshotEvents: () => events }
+  const childCtx = { get: key => key === 'sessions' ? { get: () => child } : services[key] }
+  const read = () => getContextCosts({ config }, childCtx, { sessionId: origin }, at)
+  const inherited = read()
+  assert.equal(inherited.contextTokens, data.contextTokens)
+  assert.equal(inherited.lastCall, null, origin + ' must not show the parent call as its own')
+  events.push({ ...records[1], seq: 3, time: at + 2 })
+  near(read().lastCall.cost, data.lastCall.cost)
+}
+const stoppedCtx = { get: key => key === 'sessionProjections' ? {
+  getProjections: () => ({
+    values: { ...projections, contextPressure: { projectedTokens: 17 } },
+    meta: { contextPressure: { error: true }, contextTimeline: { error: false }, contextBreakdown: { error: false } },
+    error: new Error('pressure stopped'),
+  }),
+} : services[key] }
+const partial = getContextCosts({ config }, stoppedCtx, { sessionId: 'one' }, at)
+assert.equal(partial.contextTokens, measurement.totalTokens, 'a stopped pressure value is stale')
+assert.equal(partial.linked, true, 'a healthy timeline remains available')
+assert.deepEqual(partial.components, data.components)
 // #293: a proxy compresses the prompt below measure()'s local estimate floor.
 // The peer headline and composer follow contextPressure, not that floor.
 const compressedMeasurement = { ...measurement, totalTokens: 344080, surfaceTokens: 344080, baseline: { kind: 'estimated' } }
@@ -48,7 +72,7 @@ compressedConfig.prices.providers.test.models.m = { cacheMiss: .15, cacheHit: .0
 let compressedPressure = { projectedTokens: 66400, pressureTokens: 65000 }
 const compressedCtx = { get: key => ({ ...services,
   tokenMeter: { measure: () => compressedMeasurement },
-  sessionProjections: { snapshot: (requestedSession, keys) => {
+  sessionProjections: { getProjections: (requestedSession, keys) => {
     assert.equal(requestedSession, session); assert.ok(keys.includes('contextPressure'))
     return { values: { ...projections, contextPressure: compressedPressure } }
   } },
@@ -118,13 +142,24 @@ console.log('[ok] context costs: standalone categories, tier crossing, exact usa
 if (process.argv.includes('--host')) {
   const req = createRequire(join(resolve(process.env.DSH_TEST_NODE_MODULES), '__cost_planning.cjs'))
   const load = name => import(pathToFileURL(req.resolve('@deepseek-ai/' + name)).href)
-  const [{ Context }, { SessionStore }, { SessionProjectionRegistry }, { TokenMeter }] = await Promise.all(['cordis', 'dsh-session', 'dsh-session-projection', 'dsh-token-meter'].map(load))
+  const [{ Context }, { SessionStore: legacyStore }, { SessionProjectionRegistry }, { TokenMeter }] = await Promise.all(['cordis', 'dsh-session', 'dsh-session-projection', 'dsh-token-meter'].map(load))
   const real = new Context()
+  let data, detach
   try {
-    await real.plugin(SessionStore)
+    await real.plugin(legacyStore ?? (await load('dsh-session-store')).default)
+    if (!legacyStore) await real.plugin((await load('dsh-session-data-persisted')).default)
     await real.plugin(SessionProjectionRegistry)
     await real.plugin(TokenMeter)
-    const live = real.sessions.create('planning-real-host')
+    let live
+    if (legacyStore) {
+      live = real.sessions.create('planning-real-host')
+    } else {
+      data = await real.sessionData.create('planning-real-host')
+      live = real.sessions.prepare(data, { mode: 'create' })
+      await data.flush()
+      detach = real.sessions.enter(live)
+      real.sessions.announce(live)
+    }
     live.append('request/header', { header: { config: { provider: 'test', model: 'm' } }, reason: 'initial' })
     live.append('system/message', { turn: 0, step: 0, message: { role: 'system', content: [{ type: 'text', text: 'Follow the task.' }] } }, { surfaceOp: 'append' })
     live.append('user/message', { role: 'user', content: [{ type: 'text', text: 'Local planning fixture.' }] }, { surfaceOp: 'append' })
@@ -140,7 +175,9 @@ if (process.argv.includes('--host')) {
     live.append('step/start', { turn: 1, step: 1 })
     live.append('assistant/message', { turn: 1, step: 1, stream: [], message: { role: 'assistant', content: [{ type: 'text', text: 'Compressed reply.' }] }, usage: { inputTokens: 60, cacheReadTokens: 0, outputTokens: 5 } }, { surfaceOp: 'append' })
     live.append('step/end', { turn: 1, step: 1 })
-    const pressure = real.sessionProjections.snapshot(live, ['contextPressure']).values.contextPressure
+    const registry = real.sessionProjections
+    const pressure = (legacyStore ? registry.snapshot(live, ['contextPressure'])
+      : registry.getProjections(live, ['contextPressure'])).values.contextPressure
     const floor = real.tokenMeter.measure(live).totalTokens, beforeRead = live.seq
     assert.ok(floor > pressure.projectedTokens * 10, 'real host reproduces the estimate floor versus compressed provider sample')
     const calibrated = contextCostsSchema.parse(getContextCosts({ config }, real, { sessionId: live.id }))
@@ -148,5 +185,9 @@ if (process.argv.includes('--host')) {
     near(calibrated.components.reduce((n, row) => n + row.tokens, 0), pressure.projectedTokens)
     assert.equal(live.seq, beforeRead, 'calibration is read-only')
     console.log('[ok] real DSH Session + TokenMeter + projection registry: current composition and no session mutation')
-  } finally { await real.fiber.dispose() }
+  } finally {
+    detach?.()
+    await data?.close()
+    await real.fiber.dispose()
+  }
 }

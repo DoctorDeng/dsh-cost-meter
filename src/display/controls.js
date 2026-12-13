@@ -33,6 +33,15 @@ function PeakStyleSample({ render, config, data, style }) {
   return el('span', { className: 'cm-peak-choice-sample', 'aria-hidden': true, inert: '' }, sample)
 }
 
+function turnCostPosition(text, config, change) {
+  const label = text('本轮费用位置', 'Turn cost position')
+  return el('label', { className: 'cm-field' }, el('span', null, label),
+    el('select', { className: 'cm-input', 'aria-label': label, value: config?.turnCostPlacement ?? 'turnTail',
+      disabled: config?.hideTurnCost === true, onChange: event => change(event.target.value) },
+      el('option', { value: 'turnTail' }, text('回复下方单独一行', 'Separate row below the reply')),
+      el('option', { value: 'actions' }, text('回复操作栏（紧凑）', 'Reply action bar (compact)'))))
+}
+
 function DisplayInspector({ props, config, set, selected, selectedPlan, selectPlan, openQuota, openBalance, select, labels, registry, text, region, general = false, examples, previewData, stylesOpen = false, setStylesOpen, currencyChoices, currencyPatch }) {
   const { t, numInput, displayOptions, quotaPlacementValue, quotaPlacementPatch, quotaPlacementOptions, USAGE_POSITION_SWITCHABLE } = props
   const nested = (key, patch) => set({ [key]: { ...config[key], ...patch } })
@@ -133,14 +142,18 @@ function DisplayInspector({ props, config, set, selected, selectedPlan, selectPl
       el('p', { className: 'cm-inspector-note' }, text('显示花费最高的模型。侧栏明细在“侧栏”页调整。', 'Shows the highest-cost model. Customize sidebar details in Sidebar.'))]
   }
   if (selected === 'dock-cost' || selected === 'badge') controls = sessionControls()
-  if (selected === 'turn') controls.push(sessionUnit())
+  if (selected === 'turn') controls.push(
+    React.cloneElement(turnCostPosition(text, config, value => set({ turnCostPlacement: value })), { 'data-inspector-wide': true }),
+    React.cloneElement(sessionUnit(), { 'data-inspector-wide': true }))
   if (selected === 'sessionList') controls = [choice(text('统计周期', 'Period'), config.sessionListCostPeriod ?? 'total',
     [['total', text('累计', 'Total')], ['today', text('今日', 'Today')]], value => set({ sessionListCostPeriod: value })),
     el('p', { className: 'cm-inspector-note' }, text('只读取可见会话的账本费用，沿用金额口径。窄栏不显示。', 'Reads ledger amounts for visible sessions using the current cost basis. Hidden in the narrow rail.'))]
   if (selected === 'corner') controls = [['goRolling', 'cornerGoRolling'], ['goWeekly', 'cornerGoWeekly'], ['goMonthly', 'cornerGoMonthly'], ['budget', 'cornerBudget']]
     .map(([key, label]) => check(t(label), config.corner?.[key] !== false, value => nested('corner', { [key]: value })))
   if (selected?.startsWith('strip-')) controls = [direction(selected === 'strip-plans' ? 'plan' : selected.slice(6))]
-  if (selected === 'strip-plans') controls.push(qwenQuotaUnit(), check(text('显示套餐余额', 'Show plan balance'), config.quotaStrip?.planAmounts !== false, value => nested('quotaStrip', { planAmounts: value }), { 'data-display-option': 'plan-amounts' }))
+  if (selected === 'strip-plans') controls.push(qwenQuotaUnit(), check(text('显示套餐余额', 'Show plan balance'), config.quotaStrip?.planAmounts !== false, value => nested('quotaStrip', { planAmounts: value }), { 'data-display-option': 'plan-amounts' }),
+    // 横条跟随当前会话(issue #661):只显示当前对话所用套餐的额度,预算横条不受影响。
+    check(text('侧栏和输入框上方只显示当前对话所用套餐的额度', 'Only show the current session’s plan in the sidebar and above the composer'), config.quotaStrip?.followSession === true, value => nested('quotaStrip', { followSession: value }), { 'data-display-option': 'plan-follow-session' }))
   if (selected === 'customBalance') controls = [quickHide(),
     ...(config.customBalances ?? []).flatMap((entry, index) => entry.enabled ? [check(
       '#' + (index + 1) + ' · ' + (text(entry.label, entry.labelEn) || entry.label || t('customBalanceTitle')),
