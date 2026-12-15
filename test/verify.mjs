@@ -1132,7 +1132,7 @@ const officialHosts = {
   factory: ['api.factory.ai'],
   anthropic: ['api.anthropic.com'],
   zai: ['api.z.ai', 'open.bigmodel.cn'],
-  minimax: ['www.minimax.cn', 'www.minimaxi.com', 'www.minimax.io'],
+  minimax: ['api.minimaxi.com', 'www.minimax.cn', 'www.minimaxi.com', 'www.minimax.io'],
   kimi: ['api.moonshot.cn', 'api.kimi.com'],
   openrouter: ['openrouter.ai'],
   siliconflow: ['api.siliconflow.cn'],
@@ -4800,6 +4800,11 @@ console.log('[ok] OpenRouter/SiliconFlow/CommandCode 解析器与白名单通过
     assert.match(pinned, /^\d+\.\d+\.\d+-rc\.\d+$/, `${name} 开发回归仍精确锁版`)
     assert.ok(wsYaml.includes(`'${name}@${pinned}'`), `workspace 排除表与锁版一致(${name}@${pinned})`)
   }
+  // DSH 0.3 的宿主模块要求 Cordis 4.2；开发回归显式锁定同一代，
+  // 避免传递解析回旧 Cordis，或升级宿主后漏改 workspace 年龄排除表。
+  const cordis = pkg.devDependencies['@deepseek-ai/cordis']
+  assert.equal(cordis, '4.2.0', '开发回归显式锁定 DSH 0.3 使用的 Cordis 4.2.0')
+  assert.ok(wsYaml.includes(`'@deepseek-ai/cordis@${cordis}'`), `workspace 排除表与锁版一致(@deepseek-ai/cordis@${cordis})`)
   assert.ok(wsYaml.includes(`esbuild@${String(pkg.devDependencies.esbuild ?? '').replace(/^\^/, '')}`), 'workspace 排除表包含 esbuild 当前开发版')
   console.log('[ok] 生产依赖精确锁版门禁(#72 防回归)通过')
 }
@@ -5920,7 +5925,8 @@ await import('./typert-codecs.mjs')
   writeFileSync(join(root81, 'storages', 'cost-meter', 'ledger.json'), JSON.stringify({
     version: 1,
     config: sanitizeConfig({ balance: { reconcile: true }, exchangeRate: 7.2 }),
-    balanceRef: { date: todayKey81, total: 100, granted: 1, topped: 99, currency: 'CNY', at: Date.now() - 3600_000, ledgerCost: 0 },
+    // 等首次刷新实际写入基准后，另一个账本实例才能追加费用。
+    balanceRef: null,
     days: {},
   }))
   process.env.DSH_HOME = root81
@@ -7084,6 +7090,7 @@ await import('./pricing-model-matching.mjs')
 await import('./provider-pricing-coverage.mjs')
 await import('./ollama-cloud-pricing.mjs')
 await import('./volcengine-pricing.mjs')
+await import('./volcengine-quota-errors.mjs')
 await import('./quota-placement.mjs')
 await import('./quota-strip-session.mjs')
 await import('./ollama-cloud-upgrade.mjs')
@@ -7211,6 +7218,7 @@ await import('./sidebar-icons.mjs')
 await import('./footer-chip-mobile.mjs')
 await import('./trae-quota.mjs')
 await import('./subscriptions-quota.mjs')
+await import('./antigravity-acp-quota.mjs')
 await import('./supergrok-billing.mjs')
 await import('./supergrok-auth.mjs')
 await import('./supergrok-gateway.mjs')

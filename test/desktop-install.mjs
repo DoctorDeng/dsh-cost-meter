@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
+import { assertHostHttp } from './host-http.mjs'
 
 assert.equal(process.platform, 'win32', 'requires the installed Windows Desktop runtime')
 assert.ok(process.argv[2] && process.argv[3], 'pass an npm tarball and Desktop executable')
@@ -42,8 +43,10 @@ try {
   writeFileSync(bootstrap, `import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 const req = createRequire(${JSON.stringify(hostPackage)})
-const { initProfile, PROFILE_TEMPLATES } = await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-app-boot')).href)
-initProfile(${JSON.stringify(join(home, 'profiles', 'desktop'))}, PROFILE_TEMPLATES.web.bundles)
+const boot = await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-app-boot')).href)
+const templates = boot.PROFILE_TEMPLATES ??
+  (await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-official-bundles')).href)).PROFILE_TEMPLATES
+boot.initProfile(${JSON.stringify(join(home, 'profiles', 'desktop'))}, templates.web.bundles)
 `)
   await run([bootstrap])
   await run([desktopCli, 'plugin', '--profile', 'desktop', 'add', tarball])
@@ -75,6 +78,7 @@ await runProfile({ environment: loadLayeredEnv('dsh'), profile: 'desktop', resol
   assert.equal(proof.desktopBalanceCredentials, true)
   assert.equal(proof.pluginVersion, JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version)
   assert.ok(Object.values(proof.sharedHostModules).every(Boolean))
+  await assertHostHttp(port, 'desktop')
   console.log('[ok] actual Desktop CLI install, runtime startup, isolated usage and balance credential save/query/clear', JSON.stringify(proof))
 } finally {
   if (child && !exited) {

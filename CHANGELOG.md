@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+## [1.9.116] - 2026-12-14
+
+- 桌面端和 Web 端检查上下文集成时，只查询 `dsh-context`，同一时间的请求共享查询结果。首次读取账本遇到占用时，界面请求共同异步等待，宿主仍可响应 HTTP 请求。感谢 [@TenviLi](https://github.com/TenviLi) 在 [#691](https://github.com/Han-1413141/dsh-cost-meter/issues/691) 中提供 macOS 上的启停对照和 HTTP 记录。
+- DSH 0.3 拒绝访问 WorkBuddy 本机路由并返回非 JSON 的 401 或 403 时，自动模式继续尝试官方渠道。连接插件返回的业务错误和官方认证失败仍按原意显示。感谢 [@SternChiri](https://github.com/SternChiri) 在 [#692](https://github.com/Han-1413141/dsh-cost-meter/issues/692) 中定位问题，并在 [#693](https://github.com/Han-1413141/dsh-cost-meter/pull/693) 中提交修复和测试。
+- 已验证 `dsh-codex-subscription@3.3.1` 的额度读取和刷新，将该版本加入兼容性测试。版本变化由 `@github-actions[bot]` 在 [#689](https://github.com/Han-1413141/dsh-cost-meter/issues/689) 中报告。
+- 开发依赖升级至 DSH 0.3.0-rc.2 和 Cordis 4.2.0，运行时继续复用宿主模块。感谢 [@Unical-NB](https://github.com/Unical-NB) 在 [#688](https://github.com/Han-1413141/dsh-cost-meter/pull/688) 中更新依赖、锁文件和验证用例。
+
+## [1.9.115] - 2026-12-14
+
+- 修复 DeepSeek 价表切换币种时可能沿用原币种单价的问题。升级时，只有与另一币种内置模板完全一致的官方条目才会自动纠正。保留自定义单价、倍率和时段设置。
+- 修复自动汇率模式下人民币显示沿用美元汇率 1 的问题。保留手动汇率。同步官方价格时识别新版中文页面的工作日高峰时段，拒绝混用美元和人民币的价格数据。
+- 修复对新调用生效，已入账金额保持不变。需要核对旧记录时，请先确认受影响的渠道、模型和时间范围，再按[历史费用说明](https://github.com/Han-1413141/dsh-cost-meter/blob/v1.9.115/docs/model-history-repricing.md)处理。
+
+## [1.9.114] - 2026-12-14
+
+- 修复 DSH 0.3.0-rc.2 拒绝安装或加载插件的问题。桌面端运行 `dsh plugin --profile desktop add dsh-cost-meter@latest` 后重启即可，无需版本豁免。DSH 版本不再设上限，新发布的正式版和预发布版默认允许安装。实测版本单独记录。感谢 [@CaiYan12](https://github.com/CaiYan12) 在 [#683](https://github.com/Han-1413141/dsh-cost-meter/issues/683) 中核对版本范围并建议分开维护。
+- MiniMax 自动查询优先使用 `api.minimaxi.com`，支持按剩余百分比和已用百分比读取 5 小时及每周额度。密钥被拒绝时显示对应站点和错误码，网络连接失败时列出无法访问的域名。感谢 [@ansellchen-boop](https://github.com/ansellchen-boop) 在 [#681](https://github.com/Han-1413141/dsh-cost-meter/issues/681) 中对比端点并提供脱敏样例。
+- 火山方舟会区分订阅已回收（`Reclaimed`）、没有生效的额度窗口、接口报错和无法识别的响应。报错时显示接口名称、错误码和经过过滤的说明。感谢 [@wzwei1990](https://github.com/wzwei1990) 在 [#682](https://github.com/Han-1413141/dsh-cost-meter/issues/682) 中定位错误提示并补充[实际响应](https://github.com/Han-1413141/dsh-cost-meter/issues/682#issuecomment-7696116079)。
+
+## [1.9.113] - 2026-12-14
+
+- Antigravity ACP 的额度标签精简为 `Gemini · 7d`、`Claude/GPT · 5h` 等格式，方便在侧栏区分不同周期。上游尚未开始计时的窗口不再显示 1970 年的重置时间。
+- 在「设置 → 费用 → 额度」中切换「只显示 Gemini 额度」后，侧栏立即按缓存更新，无需重新查询。关闭筛选即可恢复全部分组。未登录时仍会显示登录提示。
+- 感谢 [@Rutarosha](https://github.com/Rutarosha) 在 [#678](https://github.com/Han-1413141/dsh-cost-meter/pull/678) 中贡献标签精简、重置时间过滤、额度缓存调整和回归测试。
+
+## [1.9.112] - 2026-12-13
+
+- 在「设置 → 费用 → 额度」中选择「添加 Antigravity ACP」，保存后即可在侧栏和设置页查看各账号的剩余额度、用量比例和重置时间。最多显示 16 个账号，当前账号排在首位，可勾选「只显示 Gemini 额度」。感谢 [@Rutarosha](https://github.com/Rutarosha) 在 [#676](https://github.com/Han-1413141/dsh-cost-meter/pull/676) 中贡献额度读取、界面和测试。
+- Antigravity ACP 通过同一宿主中已启用的 `dsh-bundle-antigravity-acp` 读取额度，无需另填密钥。临时查询失败时会标明沿用上次额度，刷新后会清除已退出或移除账号的旧额度。错误提示不会转发 CLI 原始输出。
+- 已用 `dsh-codex-subscription@3.3.0` 发布包验证单周和双窗口额度、强制刷新、账号切换及授权失效恢复。原有 Codex 额度配置可继续使用。[#675](https://github.com/Han-1413141/dsh-cost-meter/issues/675)
+
 ## [1.9.111] - 2026-12-12
 
 - 支持 [DSH 0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)。升级插件并重启宿主后即可加载，无需添加版本豁免。原有的 DSH 0.2 系列和 0.3.0-alpha.1 仍受支持。
