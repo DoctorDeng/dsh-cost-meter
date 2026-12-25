@@ -1,6 +1,6 @@
 # Features and screenshots
 
-[简体中文](features.md) · [Home](../README.md)
+[简体中文](features.md) · [Home](../README.en.md)
 
 Screenshots use sample data. Select an image for full resolution.
 
@@ -10,10 +10,7 @@ Composer, header and turn cost entries have independent switches. Open a convers
 
 [Statistics and call details](billing-statistics.md#english) · [Context costs](context-costs-design.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/conversation-dark.png">
-  <img src="images/conversation-light.png" alt="Conversation costs, plan quotas and account balance" width="1280">
-</picture>
+[![DeepSeek Harness desktop showing the account balance, turn cost and Codex quotas](images/conversation-light.png)](images/conversation-light.png)
 
 | Conversation distribution | Parent/subagent ownership |
 | --- | --- |
@@ -24,6 +21,10 @@ Composer, header and turn cost entries have independent switches. Open a convers
 | [![Step heatmap](images/step-costs.png)](images/step-costs.png) | [![Call rates and tokens](images/call-details.png)](images/call-details.png) |
 
 ## Statistics, budgets and exports
+
+Today’s sessions and rankings use current session titles. Enable subagent costs to roll ordinary subagent usage into the parent in both views. Expand the Mnemon idle review group to inspect individual runs. To group other plugins, enter one `prefix=label` rule per line under Background task owner ID prefixes in Display settings, for example `daily-review-owner-=Daily review`.
+
+Expand Turn cost for separate subagent and background charges. Background runs are matched by start time to the most recent main turn in the same workspace. They may be unrelated. The latest open turn refreshes about every eight seconds. These extras appear only in the expanded total and are never written back to the ledger.
 
 Filter costs by date, provider and model. Inspect API charges, Plan equivalents, cache hit rates, token composition and model rankings. Budgets cover today, the current month, all time or custom dates and warn at configured thresholds. Export cost records for one or all retained conversations as CSV summaries, per-call CSV or JSON.
 
@@ -40,6 +41,8 @@ Filter costs by date, provider and model. Inspect API charges, Plan equivalents,
 ## Subscription quotas and balances
 
 Plan cards display usage windows, percentages and reset times. Enabled cards retain their status and retry action when credentials are missing or queries fail. Sources include Codex / ChatGPT subscriptions, OpenCode Go, Coding Plan providers and WorkBuddy credits. CLIProxyAPI and Antigravity-Manager show per-account quotas. Custom balances support HTTP endpoints, credential references, response extraction and dashboard links.
+
+Codex warns separately for the 5h and 7d windows. In the compact sidebar, gray shows usage, the colored segment on the right shows remaining quota, and the tick marks elapsed time. If gray extends past the tick, usage is ahead of time. Without a valid reset time the tick is omitted. Hover for details. When the source reports reset credits, the card shows the available count and the compact timeline marks known expiries with ▽. Hover to see expiry times in Hong Kong time (HKT) and how much earlier each window could reset.
 
 The default GLM Coding Plan account can use DSH's `ZAI_CODING_CN_API_KEY` for `zai-coding-cn`. The plugin sends this key only to `open.bigmodel.cn`. An existing `ZAI_API_KEY` takes priority. If all available endpoints reject it, the plugin tries the mainland credential and identifies the source on success. Additional accounts use only their own keys.
 

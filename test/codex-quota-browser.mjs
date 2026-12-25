@@ -28,7 +28,13 @@ ${connectionSource}
 // Render the supplied tooltip label for browser assertions; positioning is fixture-only.
 function TestTooltip({children,label}){const[open,setOpen]=React.useState(false);return React.createElement('span',{style:{display:'contents'},onMouseEnter:()=>setOpen(true),onMouseLeave:()=>setOpen(false)},children,open?React.createElement('span',{role:'tooltip',className:'quota-test-tooltip'},label):null)}
 const costRequire=name=>name==='react'?React:{Tooltip:TestTooltip};
-costRequire.async=async path=>{if(path!=='./client.codex.js')throw Error('Unexpected chunk');return window.codexUI};
+costRequire.async=async path=>{
+  if(path==='./client.codex.js')return window.codexUI;
+  if(path==='./client.sidebar-icons.js')return window.iconUI;
+  throw Error('Unexpected chunk')
+};
+window.__ModuleLoader__={load:mod=>window.iconUI=mod.factory(costRequire)};
+${readFileSync('lib/client.sidebar-icons.js', 'utf8')}
 window.__ModuleLoader__={load:mod=>window.codexUI=mod.factory(costRequire)};
 ${readFileSync('lib/client.codex.js', 'utf8')}
 window.__ModuleLoader__={load:mod=>window.costUI=mod.factory(costRequire)};
@@ -57,7 +63,7 @@ function App(){const[wide,setWide]=React.useState(true);window.setWide=setWide;r
 const root=createRoot(document.getElementById('root'));root.render(React.createElement(App));
 `
 const compiled = await build({ stdin: { contents: code, resolveDir: process.cwd(), loader: 'js' }, bundle: true, write: false, format: 'esm', platform: 'browser' })
-let signedIn = false, hasFive = true, reset = Date.parse('2026-10-25T00:10:00Z') / 1000
+let resetCredits, signedIn = false, hasFive = true, reset = Date.parse('2026-10-25T00:10:00Z') / 1000
 const calls = [], chatgptCalls = []
 let chatgptSignedIn = false, chatgptHasFive = true
 let chatgptSubSignedIn = false
@@ -69,7 +75,7 @@ const server = createServer(async (request, response) => {
     assert.equal(message.type, 'client-request'); assert.equal(message.method, 'codex-subscription/usage')
     response.setHeader('content-type', 'application/json')
     return response.end(JSON.stringify({ type: 'server-response', rpcId: message.rpcId, result: signedIn
-      ? { ok: true, value: { rateLimits: [{ id: 'codex', windows: [...hasFive ? [{ windowSeconds: 18000, remainingPercent: 60, resetsAt: Date.parse('2026-10-19T10:10:00Z') / 1000 }] : [], { windowSeconds: 604800, remainingPercent: 83, resetsAt: reset }] }] } }
+      ? { ok: true, value: { resetCredits, rateLimits: [{ id: 'codex', windows: [...hasFive ? [{ windowSeconds: 18000, remainingPercent: 60, resetsAt: Date.parse('2026-10-19T10:10:00Z') / 1000 }] : [], { windowSeconds: 604800, remainingPercent: 83, resetsAt: reset }] }] } }
       : { ok: false, error: { code: 'internal', message: 'ChatGPT subscription is not signed in', details: { issues: [] } } } }))
   }
   if (request.url === '/_dsh/dsh-chatgpt-sub/getCodexBridgeStatus') {
@@ -104,7 +110,7 @@ await page.route('**/*', route => {
 })
 const output = resolve('.tmp-codex-quota-browser'); mkdirSync(output, { recursive: true })
 try {
-  await page.clock.install()
+  await page.clock.install({ time: new Date('2026-10-19T07:39:00Z') })
   await page.goto(origin)
   const card = page.locator('[data-cm-display="codex"]')
   await card.getByText(/未取得额度/).waitFor()
@@ -136,6 +142,23 @@ try {
       document.getElementById('root').style.width = width + 'px'
       return window.configure({ locale, sidebarSimple: mode === 'simple', sidebarStyle: mode === 'compact' ? 'compact' : 'standard' })
     }, { locale, mode, theme, width })
+    if (mode === 'compact') {
+      const timeline = card.locator('.cm-codex-timeline')
+      await timeline.first().waitFor()
+      assert.equal(await timeline.count(), rows)
+      assert.equal(await card.evaluate(n => n.scrollWidth <= n.clientWidth), true)
+      const positions = await timeline.evaluateAll(nodes => nodes.map(n => {
+        const bar = n.querySelector('.cm-bbox-bar').getBoundingClientRect()
+        const fill = n.querySelector('.cm-bbox-fill').getBoundingClientRect()
+        if (bar.width < 25 || Math.abs(fill.right - bar.right) > 1) throw Error(JSON.stringify({bar,fill}))
+        return Math.round(100 * (fill.left - bar.left) / bar.width)
+      }))
+      assert.deepEqual(positions, rows === 2 ? [40, 17] : [17])
+      assert.equal(await card.locator('.cm-codex-tick').count(), rows)
+      if (rows === 2) assert.ok(Math.abs(await timeline.first().locator('.cm-codex-tick').evaluate(n => parseFloat(n.style.left)) - 50) < 2)
+      if (width === 324 && locale === 'zh') await card.screenshot({ path: join(output, `timeline-${theme}-${rows}.png`) })
+      return
+    }
     const values = await card.evaluate(node => {
       const box = node.getBoundingClientRect(), head = node.querySelector('.cm-codex-head').getBoundingClientRect(), reset = node.querySelector('.cm-codex-resets').getBoundingClientRect()
       return { overflow: node.scrollWidth > node.clientWidth, right: box.right - parseFloat(getComputedStyle(node).paddingRight) - reset.right,
@@ -166,6 +189,53 @@ try {
   await card.locator('.cm-codex-resets').getByText('10/25 08:10 重置', { exact: true }).waitFor()
   for (const mode of ['standard', 'compact', 'simple']) for (const theme of ['light', 'dark']) await checkLayout('zh', mode, theme, 324, 1)
   await page.screenshot({ path: join(output, 'quota.png') })
+  // Keep the account weekly-only and exercise the shipped credit layout at narrow widths.
+  const expiry = Date.parse('2026-10-20T06:14:43Z')
+  resetCredits = { availableCount: 4, credits: [expiry, expiry + 25, expiry + 80, reset * 1000].map(expiresAt => ({ expiresAt, name: 'private' })) }
+  await card.click()
+  await card.getByText('重置券 ×4', { exact: true }).waitFor()
+  await card.hover()
+  await tooltip.waitFor()
+  assert.match(await tooltip.innerText(), /券到期 2026-10-20 14:14:43 HKT ×3/)
+  assert.match(await tooltip.innerText(), /本窗口内随时可用/)
+  assert.doesNotMatch(await tooltip.innerText(), /private|5h/)
+  await page.mouse.move(590, 5)
+  await page.locator('#composer .cm-qchip').hover()
+  await tooltip.waitFor()
+  assert.match(await tooltip.innerText(), /重置券 ×4 · 最早到期 2026-10-20 14:14:43 HKT/)
+  assert.equal(await page.locator('#composer .cm-qseg').count(), 1)
+  await page.mouse.move(590, 5)
+  for (const locale of ['en', 'zh']) for (const width of [200, 280, 324]) {
+    for (const mode of ['standard', 'simple', 'compact']) await checkLayout(locale, mode, 'light', width, 1)
+    const elapsed = await card.locator('.cm-codex-elapsed').innerText()
+    assert.match(elapsed, locale === 'zh' ? /已过 \d+% · 重置券 ×4/ : /\d+% elapsed · Reset credits ×4/)
+    const markers = card.locator('[data-cm-credit-count]')
+    assert.deepEqual(await markers.evaluateAll(nodes => nodes.map(n => Number(n.dataset.cmCreditCount))), [1, 2, 1])
+    assert.equal(await markers.last().evaluate(n => n.style.left), '100%')
+    await card.screenshot({ path: join(output, 'credits-' + locale + '-' + width + '.png') })
+  }
+  for (const theme of ['light', 'dark']) {
+    await checkLayout('zh', 'compact', theme, 324, 1)
+    await page.mouse.move(590, 5)
+    await tooltip.waitFor({ state: 'hidden' })
+    const { x, y, width, height } = await card.boundingBox()
+    await page.screenshot({
+      path: join(output, `credits-${theme}.png`),
+      clip: { x: x - 4, y: y - 4, width: width + 8, height: height + 8 },
+    })
+  }
+  const beforeIcons = calls.length
+  await page.evaluate(() => window.configure({ sidebarStyle: 'icons' }))
+  const icon = page.locator('button[data-cm-display="codex"]')
+  await icon.waitFor()
+  assert.match(await icon.getAttribute('title'), /重置券 ×4 · 最早到期 2026-10-20 14:14:43 HKT/)
+  assert.equal(calls.length, beforeIcons, 'icon summary reuses the same snapshot')
+  await page.evaluate(() => window.configure({ sidebarStyle: 'compact' }))
+  await card.locator('.cm-codex-credits').waitFor()
+  resetCredits = undefined
+  await card.click()
+  await card.locator('.cm-codex-credits').waitFor({ state: 'detached' })
+  await page.evaluate(() => window.configure({ sidebarStyle: 'standard' }))
   await page.evaluate(() => window.configure({ barDirections: { plan: 'used' } }))
   await card.getByText('剩余 83%', { exact: true }).waitFor()
   await page.evaluate(() => { document.getElementById('root').style.width = '200px' })

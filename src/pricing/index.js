@@ -11,6 +11,14 @@ window.__ModuleLoader__.load({
       text += '.cm-price-row{display:grid;grid-template-columns:52px repeat(4,minmax(0,1fr));gap:8px;align-items:center}'
       text += '.cm-price-row span{font-size:12px;color:var(--dsw-alias-label-tertiary)}'
       text += '.cm-price-row input{width:100%;min-width:0;box-sizing:border-box;padding:6px 5px}'
+      text += `
+        .cm-channel-factor{display:grid;gap:8px;padding:12px;margin:4px 0;background:var(--dsw-alias-bg-layer-1);border-radius:10px}
+        .cm-channel-rate,.cm-channel-rate label{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+        .cm-channel-rate label{font-size:13px;font-weight:500;margin-right:auto}
+        .cm-channel-rate .cm-factor-input{box-sizing:border-box;min-width:0;width:100px;padding:6px 9px;font-variant-numeric:tabular-nums}
+        .cm-channel-rate .cm-btn:enabled{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-inverted)}
+        .cm-channel-factor .cm-hint{line-height:1.6;color:var(--dsw-alias-label-secondary)}
+      `
       text += '.cm-price-multiplier{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-tertiary)}'
       text += '.cm-price-multiplier label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}.cm-price-multiplier input{margin:0;accent-color:var(--dsw-alias-brand-primary,#4d6bfe)}'
       text += '.cm-price-row input[aria-invalid=true]{border-color:#d64c4c}'
@@ -414,7 +422,15 @@ window.__ModuleLoader__.load({
               for (const field of rateFields) next.multipliers[tier + '.' + field] = priceEditor.priceFactor(value, 'base.' + field)
             }
           }
-          else { delete next.peak; delete next.offPeak }
+          else {
+            delete next.peak
+            delete next.offPeak
+            if (value.cny) {
+              next.cny = { ...value.cny }
+              delete next.cny.peak
+              delete next.cny.offPeak
+            }
+          }
           onChange(next)
         } }), en ? 'Enable peak / off-peak prices' : '启用峰谷价格'),
         !enabled && (value.peak || value.offPeak) ? el('p', { className: 'cm-hint' }, en ? 'Saved peak rates are inactive. Enable them to use the existing values.' : '当前按基础价计费。勾选后使用已保存的峰谷单价。') : null,
@@ -473,6 +489,13 @@ window.__ModuleLoader__.load({
           el(TierMultiplier, { value, tier: 'longContext', title: label + ' · ' + title, locale, priceEditor, onChange }),
           el('div', { className: 'cm-custom-grid' }, ...fields.map(([field, name]) => el(RateField, { key: field, value, tier: 'longContext', field, title: name,
             label: label + ' · ' + title + ' · ' + name, locale, currency: value.currency, priceEditor, t, onChange })))) : null)
+    }
+
+    function zeroCustomPrice(entry) {
+      if (!entry || entry.unpriced || !['cacheMiss', 'cacheHit', 'output'].every(key => entry[key] === 0)) return false
+      const zeroTier = tier => !tier || ['cacheMiss', 'cacheHit', 'input', 'cachedInput', 'output', 'cacheWrite', 'reasoning']
+        .every(key => tier[key] == null || tier[key] === 0)
+      return [entry, entry.peak, entry.offPeak, entry.longContext, entry.cny, entry.cny?.longContext, entry.cny?.peak, entry.cny?.offPeak].every(zeroTier)
     }
 
     function CustomPriceEditor({ value: saved, label, locale, onChange: save, t, priceEditor, templates }) {
@@ -545,7 +568,47 @@ window.__ModuleLoader__.load({
         el('p', { className: 'cm-hint' }, en ? 'Future calls through this plugin cost 0; tokens are still counted. Historical costs and other providers stay unchanged.' : '仅此插件后续调用记为免费，Token 照常统计；历史费用和其他渠道不变。'))
     }
 
-    function Matching({ state, draft, setDraft, t, locale, resolveClientPrice, prettyProviderKey, setField, priceEditor }) {
+    function ChannelMultiplier({ label, entry, en, apply }) {
+      const input = useRef(null)
+      const [edit, setEdit] = useState(null)
+      const [saved, setSaved] = useState(false)
+      const current = entry?.multiplier ?? 1
+      const mixed = entry?.separateMultipliers && Object.values(entry.multipliers ?? {}).some(value => value !== current)
+      const value = edit ?? (mixed ? '' : String(current))
+      const factor = Number(value)
+      const invalid = value.trim() !== '' && (!Number.isFinite(factor) || factor < 0 ||
+        [entry, ...(entry?.rateHistory ?? [])].some(row => [row, row?.peak, row?.offPeak, row?.legacyBase, row?.longContext]
+          .some(tier => rateFields.some(field => !Number.isFinite((rawRate(tier, field) ?? 0) * factor)))))
+      const ready = value.trim() !== '' && !invalid && (mixed || factor !== current)
+      const confirm = () => {
+        if (!ready) return
+        apply(factor)
+        setEdit(null)
+        setSaved(true)
+      }
+      useLayoutEffect(() => {
+        input.current?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+        input.current?.focus({ preventScroll: true })
+        input.current?.select()
+      }, [label])
+      return el('div', { className: 'cm-channel-factor' },
+        el('div', { className: 'cm-channel-rate' },
+          el('label', null, en ? 'API multiplier' : 'API 倍率', el('span', { 'aria-hidden': true }, '×'),
+            el('input', { ref: input, type: 'number', min: 0, step: 'any', className: 'cm-input cm-factor-input', value,
+              placeholder: en ? 'Mixed' : '各项不同', 'aria-label': label + (en ? ' · API multiplier' : ' · API 倍率'), 'aria-invalid': invalid,
+              onChange: event => { setEdit(event.target.value); setSaved(false) },
+              onKeyDown: event => {
+                if (event.key === 'Enter') { event.preventDefault(); confirm() }
+                if (event.key === 'Escape') { event.stopPropagation(); setEdit(null) }
+              } })),
+          el('button', { type: 'button', className: 'cm-btn small', disabled: !ready, onClick: confirm },
+            saved && !ready ? (en ? 'Applied' : '已应用') : (en ? 'Apply' : '应用倍率'))),
+        el('span', { className: 'cm-hint', role: 'status' }, invalid ? (en ? 'Enter a valid non-negative multiplier.' : '请输入有效的非负倍率。')
+          : mixed ? (en ? 'Applying one multiplier replaces separate rate and tier multipliers for this model.' : '应用后会替换此模型各项单价和时段的独立倍率。')
+          : (en ? 'Applies to all rates for this model on this channel only. Use 0.5 for half price.' : '仅调整此渠道下该模型的全部单价，包含峰谷时段。5 折填 0.5。')))
+    }
+
+    function Matching({ state, draft, setDraft, t, locale, resolveClientPrice, prettyProviderKey, setField, priceEditor, priceTarget, setPriceTarget }) {
       const [query, setQuery] = useState(''), [limit, setLimit] = useState(24)
       const [expanded, setExpanded] = useState(null), [sourceModes, setSourceModes] = useState({})
       const rowNodes = useRef(new Map()), customTarget = useRef(null)
@@ -583,6 +646,12 @@ window.__ModuleLoader__.load({
             return result
           }, [byProvider, overrides, dismissed, availability])
           useLayoutEffect(() => {
+            const target = rowNodes.current.get(priceTarget)
+            if (!target || target.querySelector('.cm-channel-factor')) return
+            target.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+            target.querySelector('.cm-model-edit')?.focus({ preventScroll: true })
+          }, [priceTarget])
+          useLayoutEffect(() => {
             const editor = rowNodes.current.get(customTarget.current)?.querySelector('.cm-custom-price')
             if (!editor) return
             customTarget.current = null
@@ -597,17 +666,23 @@ window.__ModuleLoader__.load({
     ...Object.entries(pricesNow.providers ?? {}).flatMap(([p, table]) =>
       Object.keys(table?.models ?? {}).map(id => ({ value: p + ':' + id, label: p + ' · ' + id }))),
   ], [pricesNow.models, pricesNow.providers, locale, t])
-          const setOverride = (key, value) => {
+          const setOverride = (key, value, multiplier) => {
             if (draft === null) return
             const next = { ...(draft.priceOverrides ?? {}) }
             if (value === '') delete next[key]
             else next[key] = value
-            if (value === '__custom__' && !pricesNow.custom?.[key]) {
+            if (value === '__custom__' && (!pricesNow.custom?.[key] || multiplier !== undefined)) {
               const split = key.indexOf(':'), resolved = resolveClientPrice(key.slice(0, split), key.slice(split + 1), { ...config, ...draft })
               const entry = resolved.entry ?? {}, custom = { ...entry, currency: resolved.currency ?? 'USD', billingMode: entry.billingMode === 'utc-peak' ? 'utc-peak' : resolved.billingMode ?? 'flat', ...priceEditor?.priceMultiplierSettings(entry),
                 cacheMiss: entry.cacheMiss ?? entry.input ?? 0, cacheHit: entry.cacheHit ?? entry.cachedInput ?? entry.cacheMiss ?? entry.input ?? 0, output: entry.output ?? 0,
                 ...(entry.cacheWrite !== undefined ? { cacheWrite: entry.cacheWrite } : {}), ...(entry.reasoning !== undefined ? { reasoning: entry.reasoning } : {}) }
               delete custom.unpriced
+              if (multiplier !== undefined) {
+                // Overlay the original unit prices once. Never mutate a shared catalog entry.
+                custom.multiplier = multiplier
+                delete custom.separateMultipliers
+                delete custom.multipliers
+              }
               setDraft({ ...draft, priceOverrides: next, prices: { ...pricesNow, custom: { ...pricesNow.custom, [key]: custom } } })
             } else setDraft({ ...draft, priceOverrides: next })
           }
@@ -669,6 +744,12 @@ window.__ModuleLoader__.load({
                 el('div', { className: 'cm-model-current', title: en ? 'Effective rates per 1M tokens, including multipliers' : '每百万 Token 实际单价，已含倍率' },
                   el(RateSummary, { entry: resolved.entry, currency: resolved.currency, priceEditor, locale, local: source === '__local__' })),
                 el('button', { type: 'button', className: 'cm-btn small cm-model-edit', 'aria-expanded': open, 'aria-label': label + (en ? ' · Set price' : ' · 设置价格'), onClick: () => setExpanded(open ? null : key) }, open ? (en ? 'Collapse' : '收起') : (en ? 'Set price' : '设置价格'))),
+              priceTarget === key && (resolved.priced && resolved.entry && !resolved.local && !zeroCustomPrice(resolved.entry)
+                ? el(ChannelMultiplier, { key, label: key, entry: resolved.entry, en, apply: multiplier => {
+                    setSourceModes({ ...sourceModes, [key]: 'custom' })
+                    setOverride(key, '__custom__', multiplier)
+                  } })
+                : el('p', { className: 'cm-note' }, en ? 'Set a non-zero price for this model before applying a multiplier.' : '请先为该模型设置非零单价，再应用倍率。')),
               statisticsControls(key, label),
               open ? el('div', { className: 'cm-model-editor' },
                 el('div', { className: 'cm-source-choices', role: 'group', 'aria-label': en ? 'Price source' : '价格来源' },
@@ -679,10 +760,17 @@ window.__ModuleLoader__.load({
                   !source || source.startsWith('__') ? el('p', { className: 'cm-note' }, en ? 'Current pricing stays in effect until you choose an entry.' : '选定条目后生效，选择前仍使用原价格。') : null) : null,
                 mode === 'custom' && source === '__custom__' && pricesNow.custom?.[key] ? el(CustomPriceEditor, { value: pricesNow.custom[key], label, locale, t, priceEditor, templates: templates.filter(template => template.value !== key),
                   onChange: entry => setDraft({ ...draft, prices: { ...pricesNow, custom: { ...pricesNow.custom, [key]: entry } } }) }) : null,
+                mode === 'custom' && source === '__custom__' && zeroCustomPrice(pricesNow.custom?.[key])
+                  ? el('p', { className: 'cm-source-explanation' }, en ? 'Custom rates are all zero. Calls count toward usage at no charge. Edit the rates if this is unintended.' : '自定义单价均为 0。调用只统计用量，费用为 0。如需计费，请填写单价。') : null,
                 mode === 'auto' ? el('p', { className: 'cm-source-explanation' }, resolved.matched ? (en ? 'The model uses its automatically matched reference price.' : '已自动匹配参考价格，后续调用按该价格计费。') : (en ? 'No exact price found. Choose a table entry or enter a custom quote.' : '尚未命中参考价格，可选择价格表条目或填写自定义价格。')) : null,
                 mode === 'local' ? el('p', { className: 'cm-source-explanation' }, en ? 'Tokens are tracked; new calls have zero API cost.' : '保留 Token 统计，后续调用的 API 费用记为 0。') : null,
                 automatic ? null : el('button', { type: 'button', className: 'cm-model-dismiss', title: t('removePriceMatchHint'), onClick: () => dismissMatch(key) }, t('overrideRemove'))) : null)
           }
+          if (priceTarget) return el('div', { className: 'cm-model-matching' },
+            el('div', { className: 'cm-model-toolbar' },
+              el('strong', null, en ? 'Channel pricing' : '渠道模型定价'),
+              el('button', { type: 'button', className: 'cm-btn small', onClick: () => { setExpanded(null); setPriceTarget(null) } }, en ? 'All models' : '查看全部模型')),
+            el('div', { className: 'cm-model-list' }, row({ key: priceTarget })))
           return el('div', { className: 'cm-model-matching' },
             el(OurFreeModelSettings, { state, draft, setDraft, locale }),
             el('div', { className: 'cm-model-toolbar' },
@@ -746,7 +834,7 @@ window.__ModuleLoader__.load({
       const value = tier?.[field] ?? (field === 'cacheMiss' ? tier?.input : field === 'cacheHit' ? tier?.cachedInput : undefined) ?? null
       const fieldLabel = t({ cacheHit: 'flatCached', cacheMiss: 'flatInput', cacheWrite: 'flatCacheWrite', output: 'flatOutput' }[field])
       return el('label', { className: 'cm-price-cell' }, el('span', { className: 'cm-price-cell-label' }, fieldLabel), el(PriceInput, { entry, value, path: path + '.' + field, factor: priceEditor.priceFactor(entry, path + '.' + field), t,
-        emptyMode: write || !['base', 'cny'].includes(path) ? 'clear' : 'ignore',
+        emptyMode: write || (path !== 'base' && !path.startsWith('cny')) ? 'clear' : 'ignore',
         placeholder: write ? String(tier?.cacheHit ?? tier?.cachedInput ?? tier?.cacheMiss ?? tier?.input ?? fallback) : undefined,
         label: label + ' · ' + fieldLabel,
         title: write ? t('cacheWriteFallback') : undefined, onCommit: commit }))
@@ -835,7 +923,7 @@ window.__ModuleLoader__.load({
      *  OpenRouter 条目若价格已偏离同步基线,标注「已自定义」并提供交回自动同步的入口。
      *  锁定判定由宿主下发(state.priceLockIds,与刷新跳过覆盖同源),前端不自行推断。 */
     function ProviderPriceCard(props) {
-      const { provider, modelId, entry: rawEntry, draft, setDraft, t, api, lockedIds, releaseDisabled, priceEditor } = props
+      const { provider, modelId, entry: rawEntry, draft, setDraft, t, api, lockedIds, releaseDisabled, priceEditor, locale } = props
       const entry = priceEditor.priceAt(rawEntry)
       const baseCurrency = rawEntry.currency ?? 'USD'
       const locked = Array.isArray(lockedIds) && lockedIds.includes(modelId)
@@ -864,13 +952,17 @@ window.__ModuleLoader__.load({
         setPriceFactor(models[modelId], 'base.' + ({ input: 'cacheMiss', cachedInput: 'cacheHit' }[field] ?? field), factor)
         writeModels(models)
       }
-      const setCny = (field, value, factor) => {
+      const setCny = (tier, field, value, factor) => {
         if (draft === null) return
         const models = { ...((draft.prices.providers ?? {})[provider]?.models ?? {}) }
         const current = models[modelId] ?? {}
-        models[modelId] = { ...current, cny: { ...editablePrice(current.cny, priceEditor.priceAt), [field]: Math.max(0, value) } }
-        if (value === null) delete models[modelId].cny[field]
-        setPriceFactor(models[modelId], 'cny.' + field, factor)
+        const cny = editablePrice(current.cny, priceEditor.priceAt)
+        const row = tier ? { ...cny[tier] } : cny
+        if (value === null) delete row[field]
+        else row[field] = Math.max(0, value)
+        if (tier) cny[tier] = row
+        models[modelId] = { ...current, cny }
+        setPriceFactor(models[modelId], (tier ? 'cny.' + tier : 'cny') + '.' + field, factor)
         writeModels(models)
       }
       const remove = () => {
@@ -891,6 +983,7 @@ window.__ModuleLoader__.load({
               : null,
             el('button', { className: 'cm-btn small danger', onClick: remove }, t('unmountBtn')))),
         lockError ? el('p', { className: 'cm-err', role: 'alert' }, lockError) : null,
+        entry?.notes ? el('p', { className: 'cm-note', style: { overflowWrap: 'anywhere' } }, entry.notes) : null,
         entry?.unpriced === true
           ? null
           : el(Fragment, null,
@@ -902,10 +995,18 @@ window.__ModuleLoader__.load({
               // 第三方三桶为必填计价结构:清空不提交(保留原值),避免误清成 0 价免费。
               ...['cacheMiss', 'cacheHit', 'cacheWrite', 'output'].map(field => el(Fragment, { key: field },
                 priceInput(priceEditor, entry, entry, 'base', field, baseCurrency, t, (v, factor) => setNum({ cacheMiss: 'input', cacheHit: 'cachedInput' }[field] ?? field, v, factor))))),
-            entry?.cny ? el('div', { className: 'cm-price-row' },
-              el('span', null, 'CNY'),
-              ...['cacheMiss', 'cacheHit', 'cacheWrite', 'output'].map(field => el(Fragment, { key: field },
-                priceInput(priceEditor, entry, priceEditor.priceAt(entry.cny), 'cny', field, 'CNY', t, (v, factor) => setCny(field, v, factor))))) : null,
+            entry.cny ? ['', 'peak', 'offPeak'].map(tier => {
+              const regional = priceEditor.priceAt(entry.cny)
+              if (tier && (!regional[tier] || entry.billingMode === 'flat')) return null
+              const label = !tier ? 'CNY' : tier === 'peak'
+                ? (locale === 'en' ? 'CNY peak' : '人民币峰价')
+                : (locale === 'en' ? 'CNY off-peak' : '人民币谷价')
+              return el('div', { className: 'cm-price-row', key: tier || 'cny' },
+                el('span', null, label),
+                ...['cacheMiss', 'cacheHit', 'cacheWrite', 'output'].map(field => el(Fragment, { key: field },
+                  priceInput(priceEditor, entry, tier ? regional[tier] : regional, tier ? 'cny.' + tier : 'cny',
+                    field, label, t, (v, factor) => setCny(tier, field, v, factor)))))
+            }) : null,
             multiplierOptions(entry, t, separate => writeModels({ ...draft.prices.providers[provider].models, [modelId]: { ...rawEntry, separateMultipliers: separate, multipliers: {} } }))))
     }
 
@@ -915,8 +1016,18 @@ window.__ModuleLoader__.load({
       const prices = draft?.prices ?? state.config.prices
       const tables = useMemo(() => ({ ...prices.providers, deepseek: { models: { ...prices.models, __default__: prices.default } } }), [prices.models, prices.default, prices.providers])
       const vendors = Object.keys(tables).filter(id => Object.keys(tables[id]?.models ?? {}).length).sort((a, b) => a === b ? 0 : a === 'deepseek' ? -1 : b === 'deepseek' ? 1 : a.localeCompare(b))
-      const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-      const groups = vendors.filter(id => !vendor || vendor === id).map(id => ({ id, ids: Object.keys(tables[id].models).filter(model => words.every(word => (id + ' ' + (CATALOG_VENDOR_LABELS[id] ?? '') + ' ' + (model === '__default__' ? t('defaultModelId') : model)).toLowerCase().includes(word))).sort((a, b) => a === b ? 0 : a === '__default__' ? 1 : b === '__default__' ? -1 : a.localeCompare(b)) })).filter(group => group.ids.length)
+      // Allow labels such as "Kimi K3.2Flash" to find the hyphenated API ID.
+      const searchKey = value => value.toLowerCase().replace(/[-_]/g, '')
+      const words = query.trim().split(/\s+/).map(searchKey).filter(Boolean)
+      const groups = vendors.filter(id => !vendor || vendor === id).map(id => {
+        const label = id + ' ' + (CATALOG_VENDOR_LABELS[id] ?? '') + ' '
+        const ids = Object.keys(tables[id].models).filter(model => {
+          if (!words.length) return true
+          const text = searchKey(label + (model === '__default__' ? t('defaultModelId') : model))
+          return words.every(word => text.includes(word))
+        })
+        return { id, ids: ids.sort((a, b) => a === b ? 0 : a === '__default__' ? 1 : b === '__default__' ? -1 : a.localeCompare(b)) }
+      }).filter(group => group.ids.length)
       const total = groups.reduce((sum, group) => sum + group.ids.length, 0)
       const changeQuery = value => { setQuery(value); setLimits({}); setOpen({}) }
       const addModel = () => {
@@ -952,9 +1063,9 @@ window.__ModuleLoader__.load({
                     el(RateSummary, { entry, currency, priceEditor, locale }), el(Chevron, { className: 'cm-catalog-edit-caret', open: active })),
                   active ? el('div', { className: 'cm-catalog-editor' }, id === 'deepseek'
                     ? el(PriceCard, { modelId: name, entry, isDefault: model === '__default__', draft, setDraft, t, priceEditor })
-                    : el(ProviderPriceCard, { provider: id, modelId: model, entry, draft, setDraft, t, api, priceEditor,
+                    : el(ProviderPriceCard, { provider: id, modelId: model, entry, draft, setDraft, t, api, priceEditor, locale,
                       lockedIds: id === 'openrouter' ? state.priceLockIds ?? [] : [], releaseDisabled: id === 'openrouter' && hasUnsavedChanges() }),
-                    el(PeakPriceEditor, { value: entry, billingMode: entry.billingMode ?? ((entry.peak || entry.offPeak) && (id === 'deepseek' || ['peakSchedule', 'peakWindows', 'peakHolidays'].some(key => entry[key] !== undefined || tables[id][key] !== undefined)) ? 'deepseek-peak' : 'flat'), locale, t, priceEditor, label: name, currency, defaults: prices.providers?.[id]?.peakWindows ?? draft.peakWindows, onChange: value => {
+                    entry.unpriced ? null : el(PeakPriceEditor, { value: entry, billingMode: entry.billingMode ?? ((entry.peak || entry.offPeak) && (id === 'deepseek' || ['peakSchedule', 'peakWindows', 'peakHolidays'].some(key => entry[key] !== undefined || tables[id][key] !== undefined)) ? 'deepseek-peak' : 'flat'), locale, t, priceEditor, label: name, currency, defaults: prices.providers?.[id]?.peakWindows ?? draft.peakWindows, onChange: value => {
                       const next = id === 'deepseek' ? { ...prices, ...(model === '__default__' ? { default: value } : { models: { ...prices.models, [model]: value } }) }
                         : { ...prices, providers: { ...prices.providers, [id]: { ...prices.providers[id], models: { ...prices.providers[id].models, [model]: value } } } }
                       setDraft({ ...draft, prices: next })
@@ -1092,7 +1203,7 @@ window.__ModuleLoader__.load({
     async function mount(ctx) {
       const unmount = await ctx.get('remote').$mount(CONTRIBUTION)
       ctx.effect(() => () => unmount(), 'cost-meter: pricing settings contribution')
-      const service = ctx.get('remote.costMeter')
+      const service = ctx.get('remote:costMeter') ?? ctx.get('remote.costMeter')
       const rpc = async (method, ...args) => {
         if (method === 'repriceHistory' || method === 'repriceModelHistory') boolSchema.parse(args[0])
         if (method === 'repriceModelHistory') modelSchema.parse(args[1])

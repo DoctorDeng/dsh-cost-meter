@@ -65,10 +65,22 @@
     function parseTurnRows(rows) {
       return (Array.isArray(rows) ? rows : fail('rows', 'array')).map(r => ({ provider: needStr(r.provider, 'provider'), model: needStr(r.model, 'model'), bucket: needStr(r.bucket, 'bucket'), tokens: needNum(r.tokens, 'tokens'), ...(r.requests === undefined ? {} : { requests: needNum(r.requests, 'requests') }), rate: needNum(r.rate, 'rate'), cost: needNum(r.cost, 'cost'), priced: needBool(r.priced, 'priced'), plan: needBool(r.plan, 'plan') }))
     }
+    function parseExtras(value) {
+      if (!value) return undefined
+      const out = { unavailable: !!value.unavailable, incomplete: !!value.incomplete, live: !!value.live, until: value.until }
+      for (const key of ['agents', 'background']) {
+        const group = value[key]
+        if (group) out[key] = { ...mapFields(group, ['cost', 'apiCost', 'count', 'calls'], n => needNum(n, key)),
+          rows: parseTurnRows(group.rows), types: (group.types ?? []).map(t => ({ label: needStr(t.label, key), count: needNum(t.count, key) })) }
+      }
+      return out
+    }
     function parseSession(v, path) {
       return {
         ...parseUsageFields(v, path),
         id: needStr(v.id, path + '.id'),
+        title: typeof v.title === 'string' ? v.title : '', at: v.at, agent: v.agent === true, unclassified: v.unclassified === true,
+        runs: Array.isArray(v.runs) ? v.runs : undefined,
         provider: typeof v.provider === 'string' ? v.provider : '',
         model: typeof v.model === 'string' ? v.model : '',
       }
@@ -153,6 +165,7 @@
         hideTodayCost: v.hideTodayCost === true,
         sessionListCostPeriod: v.sessionListCostPeriod === 'today' ? 'today' : 'total',
         modelStatistics: v.modelStatistics ?? {},
+        backgroundTaskRules: typeof v.backgroundTaskRules === 'string' ? v.backgroundTaskRules : '',
         sessionCostUnit: v.sessionCostUnit === 'credits' ? 'credits' : 'money',
         sessionMoneyPrecision: v.sessionMoneyPrecision === 'two' ? 'two' : 'configured',
         qwenQuotaUnit: oneOf(v.qwenQuotaUnit, ['percent', 'credits', 'both'], 'both'),
@@ -237,6 +250,7 @@
                 ...(id === 'workbuddy' ? { accountScope: e.accountScope ?? 'current', accountIds: Array.isArray(e.accountIds) ? e.accountIds : [], ...(typeof e.accountSource === 'string' ? { accountSource: e.accountSource } : {}) } : {}),
                 ...(id === 'trae' ? { editionScope: ['auto', 'cn', 'enterprise', 'ai'].includes(e.editionScope) ? e.editionScope : 'auto' } : {}),
                 ...(id === 'opendesign' ? { workspaceId: typeof e.workspaceId === 'string' ? e.workspaceId : '' } : {}),
+                ...(id === 'modelgo' ? { tenantId: typeof e.tenantId === 'string' ? e.tenantId : '' } : {}),
                 ...(id === 'qwen' ? { quotaSource: ['cli', 'bailian', 'aliyun-ak'].includes(e.quotaSource) ? e.quotaSource : 'local' } : {}),
                 // SCNet / 千问本地计量字段(issue #26/#78):其余厂商无此键,缺省剔除。
                 ...(typeof e.planCredits === 'number' && Number.isFinite(e.planCredits) && e.planCredits > 0 ? { planCredits: e.planCredits } : {}),
@@ -682,7 +696,7 @@
               if (percent < 0 || percent > 100) fail(key, '0-100 percent')
               windows[key] = { percent, resetsAt: needStr(raw[key].resetsAt, 'resetsAt') }
             }
-            return { status: v.status, windows, message: needStr(v.message, 'message') }
+            return { status: v.status, windows, resetCredits: parseResetCredits(v.resetCredits), message: needStr(v.message, 'message') }
           })),
         })),
         {
@@ -729,12 +743,12 @@
           parameters: [rpcParam('sessionId', 'SessionId', providerCodec)],
           result: strictCodec('SessionCost', codecOf(v => ({ own: parseSession(v.own, 'own'), subagents: parseSession(v.subagents, 'subagents'), found: needBool(v.found, 'found'), subagentCount: needNum(v.subagentCount, 'subagentCount') }))),
         },
-        {
-          id: 'dsh-cost-meter#costMeter/getTurnCost', service: 'costMeter', namespace: 'costMeter', method: 'getTurnCost', invocation: { kind: 'direct' },
+        ...['getTurnCost', 'getTurnCostDetails'].map(method => ({
+          id: 'dsh-cost-meter#costMeter/' + method, service: 'costMeter', namespace: 'costMeter', method, invocation: { kind: 'direct' },
           parameters: [rpcParam('sessionId', 'SessionId', codecOf(v => needStr(v, 'sessionId'))), ...['startSeq', 'endSeq'].map(name => rpcParam(name, 'TurnSeq', codecOf(v => { if (!Number.isSafeInteger(v) || v < 0) fail(name, 'nonnegative integer'); return v }))), { ...rpcParam('displayCurrency', 'DisplayCurrency', codecOf(v => { if (v !== undefined && !/^[A-Z]{3}$/.test(v)) fail('displayCurrency', 'currency'); return v })), acceptsUndefined: true }],
-          result: strictCodec('TurnCost', codecOf(v => ({ ...parseFrozenMoney(v), found: needBool(v.found, 'found'), ...(v.inherited === undefined ? {} : { inherited: needBool(v.inherited, 'inherited') }), cost: needNum(v.cost, 'cost'), apiCost: needNum(v.apiCost, 'apiCost'), rows: parseTurnRows(v.rows),
+          result: strictCodec('TurnCost', codecOf(v => ({ ...parseFrozenMoney(v), ...(v.extras ? { extras: parseExtras(v.extras) } : {}), found: needBool(v.found, 'found'), ...(v.inherited === undefined ? {} : { inherited: needBool(v.inherited, 'inherited') }), cost: needNum(v.cost, 'cost'), apiCost: needNum(v.apiCost, 'apiCost'), rows: parseTurnRows(v.rows),
             calls: (Array.isArray(v.calls) ? v.calls : fail('calls', 'array')).map(c => ({ kind: needStr(c.kind, 'kind'), provider: needStr(c.provider, 'provider'), model: needStr(c.model, 'model'), atMs: needNum(c.atMs, 'atMs'), cost: needNum(c.cost, 'cost'), apiCost: needNum(c.apiCost, 'apiCost'), plan: needBool(c.plan, 'plan'), priced: needBool(c.priced, 'priced'), longContext: needBool(c.longContext, 'longContext'), rows: parseTurnRows(c.rows), ...(c.metering ? { metering: parseMetering(c.metering) } : {}) })) }))),
-        },
+        })),
         {
           method: 'getTopSessions',
           parameters: [
@@ -847,8 +861,8 @@
     }
     function cnyPrice(entry) {
       const settings = priceMultiplierSettings(entry)
-      if (settings.multipliers) settings.multipliers = Object.fromEntries(Object.entries(settings.multipliers).filter(([path]) => path.startsWith('cny.')).map(([path, value]) => [path.replace('cny.', 'base.'), value]))
-      return { ...entry.cny, ...settings }
+      if (settings.multipliers) settings.multipliers = Object.fromEntries(Object.entries(settings.multipliers).filter(([path]) => path.startsWith('cny.')).map(([path, value]) => [path.replace(/^cny\.(?:(peak|offPeak)\.)?/, (_, tier) => (tier ?? 'base') + '.'), value]))
+      return { ...entry.cny, ...peakScheduleSettings(entry), ...settings }
     }
     function normalizeClientTier(raw) {
       if (raw === null || typeof raw !== 'object') return undefined
@@ -1110,9 +1124,17 @@
       let target = modelId.normalize('NFKC').trim().replace(/^models\/(?=gemini)/i, 'google/')
       const sep = target.search(/[/:]/)
       if (sep > 0) {
+        // A full channel ID can itself contain a vendor prefix (MiniMax/MiniMax-M4).
         const namespace = target.slice(0, sep).trim().toLowerCase()
-        const vendor = namespace === 'deepseek-ai' ? 'deepseek' : namespace
         const bare = target.slice(sep + 1).trim()
+        let vendor = namespace === 'deepseek-ai' ? 'deepseek' : namespace
+        if (prices?.channelAliases !== false) {
+          const folded = target.toLowerCase()
+          const routed = Object.keys(models).filter(id => id.toLowerCase() === folded)
+          if (routed.length) return { id: routed.length === 1 ? routed[0] : null, rank: 2 }
+          if (['moonshotai', 'moonshotai-cn', 'kimi-code'].includes(namespace)
+            && ['kimik32flash', 'k32flash'].includes(canonModelIdLocal(bare))) vendor = 'moonshot'
+        }
         if (Object.hasOwn(MODEL_VENDOR_PREFIXES, vendor)
           && (vendor === provider || ['opencode-zen', 'opencode-go', 'zen', 'opencode', 'opencode-go-plus'].includes(provider)
             && (MODEL_VENDOR_PREFIXES[vendor].test(bare)
@@ -1199,10 +1221,14 @@
           return { entry, priced: entry != null && entry.unpriced !== true, billingMode: priceBillingMode(entry), matched: true }
         }
       }
+      const canonical = targetProvider === 'ark' ? 'volcengine' : targetProvider === 'togetherai' ? 'together' : targetProvider === 'fireworks-ai' ? 'fireworks' : null
+      if (canonical && prices?.channelAliases !== false) return resolveClientPriceRaw(canonical, targetModel, { ...config, priceOverrides: {} })
       if (/(?:^|[-_])free(?:$|[-_])/.test(targetProvider)
         && !['our-free-model', 'our-free-model-region'].includes(targetProvider)) return { entry: null, priced: false, billingMode: 'flat', matched: false }
       if (targetProvider !== 'opencode-go' && PLAN_PROVIDER_ALIASES_LOCAL.go.includes(targetProvider)) {
-        return resolveClientPriceRaw('opencode-go', targetModel, { ...config, priceOverrides: {} })
+        const go = resolveClientPriceRaw('opencode-go', targetModel, { ...config, priceOverrides: {} })
+        return targetProvider === 'opencode' && go.entry?.providerOnly
+          ? { entry: null, billingMode: 'flat', priced: false, matched: false } : go
       }
       if (OPENDESIGN_PROVIDER_IDS.includes(targetProvider) && targetProvider !== 'opendesign') {
         return resolveClientPriceRaw('opendesign', targetModel, { ...config, priceOverrides: {} })
@@ -1242,6 +1268,7 @@
           const match = priceModelMatch(targetModel, models, prov, mode, prices)
           if (!match) continue
           const h = match.id
+          if (h !== null && models[h]?.providerOnly === true) continue
           const entry = h === null ? null : models[h]
           // 与 pricing.js 同口径：只处理 Mistral 转售 ID 与 DeepSeek 日期标签的冲突。
           if (!directDeepSeek && prov === 'mistral' && h?.startsWith('deepseek-') && h !== targetModel
@@ -1282,7 +1309,7 @@
       if (!magpie && (!knownRoute || SCOPED_PRICE_PROVIDERS.has(provider) || PLAN_PROVIDER_ALIASES_LOCAL.go.includes(provider))) return null
       // An unknown free-only route must not inherit a paid reference price.
       if (/(?:^|[-_])free(?:$|[-_])/.test(route) && !freeModelRoute) return null
-      const upstream = Object.hasOwn(aliases, route) ? aliases[route] : PLAN_PROVIDER_ALIASES_LOCAL.go.includes(route) ? 'opencode-go' : route
+      const upstream = Object.hasOwn(aliases, route) ? aliases[route] : route !== 'opencode' && PLAN_PROVIDER_ALIASES_LOCAL.go.includes(route) ? 'opencode-go' : route
       if (!magpie && Object.hasOwn(MODEL_VENDOR_PREFIXES, provider) && Object.hasOwn(MODEL_VENDOR_PREFIXES, upstream)
         && upstream !== provider && (upstream !== 'deepseek' || !/^deepseek/i.test(modelNameText(model)))) return null
       if (Object.hasOwn(MODEL_VENDOR_PREFIXES, upstream)
@@ -1392,6 +1419,7 @@
       'volcengine-agent': ['volcengine-agent', 'ark-agent-plan', 'volcengine-agent-plan'],
       'tencent-coding': ['tencent-coding', 'tencent-coding-plan', 'tokenhub-coding-plan'],
       'tencent-token': ['tencent-token', 'tencent-token-plan', 'tokenhub-token-plan', 'tencent-hy-token-plan', 'tokenhub-hy-token-plan'],
+      tokenplus: ['tokenplus', 'tokenplus.cn'],
       'baidu-coding': ['baidu-coding-plan', 'qianfan-coding-plan', 'baidu-token-plan', 'qianfan-token-plan', 'baidu-tokenplan', 'qianfan-tokenplan'],
 
       qwen: ['qwen', 'qwen-tokenplan', 'qianwen-tokenplan', 'qwen-token-plan', 'qianwen-token-plan', 'qwen-token-plan-cn'],
@@ -1399,7 +1427,7 @@
       mimo: ['mimo', 'xiaomimimo', 'mimo-token-plan', 'xiaomi-token-plan', 'xiaomi-token-plan-cn', 'xiaomi-token-plan-sgp', 'xiaomi-token-plan-ams'],
       factory: ['factory', 'droid', 'factory-a', 'factory-g', 'factory-o'],
     }
-    const PLAN_PROVIDER_IDS_LOCAL = 'opendesign,anthropic,zai,minimax,kimi,openrouter,siliconflow,commandcode,ollama-cloud,openkodo,clinepass,scnet,volcengine,qwen,mimo,factory,go,codex,volcengine-agent,tencent-coding,tencent-token,baidu-coding,workbuddy,trae,antigravity,stepfun,supergrok'.split(',')
+    const PLAN_PROVIDER_IDS_LOCAL = 'opendesign,anthropic,zai,minimax,kimi,openrouter,siliconflow,commandcode,ollama-cloud,openkodo,clinepass,scnet,volcengine,qwen,mimo,tokenplus,factory,go,codex,volcengine-agent,tencent-coding,tencent-token,baidu-coding,workbuddy,trae,antigravity,stepfun,supergrok'.split(',')
     const PLAN_NAME_HINTS_LOCAL = {
       opendesign: 'opendesign|open[._-]?design',
       codex: 'codex|chatgpt', 'baidu-coding': 'baidu|qianfan|百度|千帆',
@@ -2299,9 +2327,15 @@
       return capLine ? base + ' · ' + capLine : base
     }
 
+    function customBalanceAmount(custom, config, entry, privacy) {
+      if (privacy?.hidden) return '••••'
+      const format = value => formatCustomBalanceMoney(value, config, custom, entry)
+      return format(custom.remaining) + (Number.isFinite(custom.maxBudget) ? ' / ' + format(custom.maxBudget) : '')
+    }
+
     function customBalanceBoxBody(state, config, t, custom, entryCfg, privacy) {
       const label = resolveCustomBalanceLabel(entryCfg ?? config.customBalance ?? {}, resolveLocale(config))
-      const remaining = privacy?.hidden ? '••••' : formatCustomBalanceMoney(custom.remaining, config, custom, entryCfg)
+      const remaining = customBalanceAmount(custom, config, entryCfg, privacy)
       const segments = segmentsForCustomBalance(state, config, custom, entryCfg)
       return {
         level: 'ok',
@@ -2389,7 +2423,7 @@
           el('div', { 'data-cm-display': customBalanceKey(index), className: 'cm-foot clickable' + (wide ? '' : ' cm-foot-rail') + ' cm-bal-err' + (refresh.busy ? ' busy' : ''), ...clickableRefreshProps(refresh.busy, refresh.run) },
             wide ? el(Fragment, null, el('span', { className: 'cm-balance-name' }, el('span', { className: 'cm-bal-label', title: label }, label), rechargeLinkEl(t, entry?.dashboardUrl || '', label)), el('span', { className: 'cm-num cm-bal-amt' }, t('queryFailed'))) : '⚠'))
       }
-      const amount = privacy.hidden ? '••••' : formatCustomBalanceMoney(custom.remaining, config, custom, entry)
+      const amount = customBalanceAmount(custom, config, entry, privacy)
       const detail = privacy.hidden ? privacy.tip : [customBalanceDetailText(custom, config, t, state, entry), ...clickRefreshTipLines(t, refresh)].join(' · ')
       return el(Tooltip, { portal: true, label: detail, side: 'right', delayMs: 300 },
         el('div', { 'data-cm-display': customBalanceKey(index), className: 'cm-foot clickable' + (wide ? '' : ' cm-foot-rail') + (refresh.busy ? ' busy' : ''), ...clickableRefreshProps(refresh.busy, refresh.run) },
@@ -3069,80 +3103,96 @@
       finally { signal.removeEventListener('abort', abort) }
     }
 
-    /** 读取 dsh-codex-subscription 的 DSH 同源认证 RPC;失败返回 null 以便 auto 回退。 */
-    async function fetchCodexSubscription(force) {
+    function parseResetCredits(raw) {
+      const availableCount = raw?.availableCount
+      if (!Number.isSafeInteger(availableCount) || availableCount < 0) return
+      const dates = Array.isArray(raw.credits) && raw.credits.length ? raw.credits.map(c => c?.expiresAt)
+        : Array.isArray(raw.expiresAt) ? raw.expiresAt : [raw.nextExpiresAt]
+      const expiresAt = dates.filter(n => Number.isSafeInteger(n) && n > 0 && n <= 8640000000000000).slice(0, availableCount)
+      return expiresAt.length ? { availableCount, expiresAt } : { availableCount }
+    }
+
+    // Keep the window-only return contract. Each attempt owns its credit metadata.
+    async function fetchCodexSubscription(force, meta = {}) {
       try {
         const result = await boundedCodexRead(signal => codexQuotaCache.rpc?.call('/api', 'codex-subscription/usage', { force }, signal))
-        return result?.ok ? parseCodexWindows(result.value?.rateLimits) : null
-      } catch { return null }
+        if (result?.ok) {
+          meta.resetCredits = result.value?.resetCredits
+          return parseCodexWindows(result.value?.rateLimits)
+        }
+      } catch {}
+      return null
     }
 
     const codexQuotaCache = { source: 'auto', listeners: [] }
-    const resetCodexQuota = (rpc, readPiAi = null, readChatgptSub = null) => Object.assign(codexQuotaCache, { rpc, readPiAi, readChatgptSub, request: null, inFlight: null, fetchedAt: 0, status: 'idle', windows: {}, message: '' })
+    let codexTools
+    const loadCodexQuota = async () => codexTools ??= await require.async('./client.codex.js')
+    const emptyQuota = { fetchedAt: 0, status: 'idle', windows: {}, resetCredits: undefined, message: '' }
+    const watchCodexQuota = () => codexTools?.watchQuota(codexQuotaCache, fetchCodexQuota)
+    function resetCodexQuota(rpc, readPiAi = null, readChatgptSub = null) {
+      Object.assign(codexQuotaCache, emptyQuota, { rpc, readPiAi, readChatgptSub, request: null, inFlight: null })
+      watchCodexQuota()
+    }
     resetCodexQuota(null)
     const codexQuotaSnapshot = () => {
       const { rpc, readPiAi, readChatgptSub, request, inFlight, listeners, ...view } = codexQuotaCache
       return view
     }
     const subscribeCodexQuota = fn => {
-      codexQuotaCache.listeners.push(fn)
-      return () => { codexQuotaCache.listeners = codexQuotaCache.listeners.filter(f => f !== fn) }
+      const cache = codexQuotaCache
+      cache.listeners.push(fn)
+      watchCodexQuota()
+      return () => { cache.listeners = cache.listeners.filter(f => f !== fn); watchCodexQuota() }
     }
-    const notifyCodexQuota = () => { for (const fn of codexQuotaCache.listeners) { try { fn() } catch { /* 订阅方异常不扩散 */ } } }
+    const notifyCodexQuota = () => { for (const fn of codexQuotaCache.listeners) { try { fn() } catch {} } }
 
-    /**
-     * 探测 Codex 额度。auto 按 subscription → pi-ai → chatgpt-sub → chatgpt → connect 回退;
-     * 成功缓存 5 分钟,失败 1 分钟后可重试。
-     */
+    // A candidate is local to one attempt. Publish only the first usable pair of
+    // windows and credits, and only if the request still owns the selected source.
     async function fetchCodexQuota(force = false, enabled = false, source = 'auto') {
       if (!enabled) return
-      if (codexQuotaCache.inFlight !== null && codexQuotaCache.source === source) return codexQuotaCache.inFlight
-      if (!force && codexQuotaCache.source === source && codexQuotaCache.fetchedAt > 0 && Date.now() - codexQuotaCache.fetchedAt < (codexQuotaCache.status === 'ok' ? 5 : 1) * 60_000) return undefined
-      const request = {}
-      codexQuotaCache.request = request
-      if (codexQuotaCache.source !== source) Object.assign(codexQuotaCache, { status: 'idle', windows: {}, fetchedAt: 0, source })
-      notifyCodexQuota()
-      const task = Promise.resolve().then(async () => {
-        let windows = {}, message = ''
-        try {
-          if (source === 'auto' || source === 'subscription') windows = await fetchCodexSubscription(force) ?? {}
-          if (Object.keys(windows).length === 0 && (source === 'auto' || source === 'pi-ai')) {
-            try {
-              const result = await boundedCodexRead(() => codexQuotaCache.readPiAi?.())
-              if (result?.ok === true && result.value?.status === 'ok') windows = result.value.windows
-              else if (result?.ok === true && result.value?.status === 'error') message = result.value.message
-            } catch {}
-          }
-          if (Object.keys(windows).length === 0 && (source === 'auto' || source === 'chatgpt-sub')) {
-            try {
-              const result = await boundedCodexRead(() => require.async('./client.codex.js').then(page => page.readChatgptSubQuota(codexQuotaCache.readChatgptSub)))
-              if (result?.status === 'ok') windows = result.windows
-              else if (result?.status === 'error') message = result.message
-            } catch {}
-          }
-          if (Object.keys(windows).length === 0 && (source === 'auto' || source === 'chatgpt')) {
-            try { windows = await (await require.async('./client.codex.js')).readChatgptQuota(force) ?? {} } catch {}
-          }
-          if (Object.keys(windows).length === 0 && (source === 'auto' || source === 'connect')) {
-            const resp = await fetch(CODEX_STATUS_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
-            if (resp.ok) windows = parseCodexStatus(await resp.json().catch(() => null)) ?? {}
-          }
-          if (Object.keys(windows).length === 0 && (source === 'auto' || source === 'subscriptions')) {
-            try { windows = await boundedCodexRead(signal => require.async('./client.codex.js').then(page => page.readSubscriptionsCodexQuota(codexQuotaCache.rpc, force, { signal }))) ?? {} } catch {}
-          }
-        } catch {} finally {
-          // Only the latest selected source may publish or clear its request.
-          if (codexQuotaCache.request !== request) return
-          codexQuotaCache.status = Object.keys(windows).length > 0 ? 'ok' : 'unavailable'
-          codexQuotaCache.windows = windows
-          codexQuotaCache.message = Object.keys(windows).length ? '' : message
-          codexQuotaCache.fetchedAt = Date.now()
-          codexQuotaCache.inFlight = null
-          notifyCodexQuota()
+      const cache = codexQuotaCache
+      if (cache.source === source) {
+        if (cache.inFlight) return cache.inFlight
+        if (!force && cache.fetchedAt && Date.now() - cache.fetchedAt < (cache.status === 'ok' ? 5 : 1) * 60_000) return
+      } else Object.assign(cache, emptyQuota, { source })
+      const request = cache.request = {}
+      cache.inFlight = Promise.resolve().then(async () => {
+        let windows, resetCredits, message = ''
+        for (const kind of source === 'auto' ? ['subscription', 'pi-ai', 'chatgpt-sub', 'chatgpt', 'connect', 'subscriptions'] : [source]) {
+          if (cache.request !== request) return
+          try {
+            let candidate = {}
+            if (kind === 'subscription') candidate.windows = await fetchCodexSubscription(force, candidate)
+            else if (kind === 'connect') {
+              const resp = await fetch(CODEX_STATUS_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
+              if (resp.ok) candidate.windows = parseCodexStatus(await resp.json())
+            } else if (kind === 'pi-ai' || kind === 'chatgpt-sub') {
+              const result = await boundedCodexRead(async () => {
+                if (kind === 'chatgpt-sub') return (await loadCodexQuota()).readChatgptSubQuota(cache.readChatgptSub)
+                const reply = await cache.readPiAi?.()
+                return reply?.ok === true ? reply.value : null
+              })
+              if (result?.status === 'error') message = result.message
+              if (result?.status === 'ok') candidate = result
+            } else if (kind === 'chatgpt') candidate.windows = await (await loadCodexQuota()).readChatgptQuota(force)
+            else if (kind === 'subscriptions') candidate.windows = await boundedCodexRead(async signal => (await loadCodexQuota()).readSubscriptionsCodexQuota(cache.rpc, force, { signal }))
+            if (candidate.windows?.five || candidate.windows?.weekly) {
+              windows = candidate.windows
+              resetCredits = parseResetCredits(candidate.resetCredits)
+              break
+            }
+          } catch {}
         }
+        // A failed lazy load must not discard valid quota windows.
+        if (windows && require.async && !codexTools) try { await boundedCodexRead(loadCodexQuota) } catch {}
+        if (cache.request !== request) return
+        Object.assign(cache, { status: windows ? 'ok' : 'unavailable', windows: windows ?? {}, resetCredits,
+          message: windows ? '' : message, fetchedAt: Date.now(), inFlight: null })
+        watchCodexQuota()
+        notifyCodexQuota()
       })
-      codexQuotaCache.inFlight = task
-      return task
+      notifyCodexQuota()
+      return cache.inFlight
     }
 
     function useCodexQuota(enabled, source = 'auto') {
@@ -3156,7 +3206,7 @@
         const unsubscribe = subscribeCodexQuota(sync)
         sync()
         void fetchCodexQuota(false, true, source)
-        const timer = setInterval(() => { void fetchCodexQuota(false, true, source) }, 60_000)
+        const timer = setInterval(() => { sync(); void fetchCodexQuota(false, true, source) }, 60_000)
         return () => { mounted = false; clearInterval(timer); unsubscribe() }
       }, [enabled, source, codexQuotaCache.rpc])
       return snap.source === source ? snap : { status: 'idle', windows: {}, fetchedAt: 0 }
@@ -3166,49 +3216,57 @@
     function CodexPlanBox(props) {
       const hoverProps = useQuotaHoverRefresh()
       const { state, wide } = props
-      const t = makeT(resolveLocale(state.config))
-      const enabled = state.config?.codexQuotaEnabled === true && state.config?.codexQuotaSidebar !== false
-      const source = state.config?.codexQuotaSource ?? 'auto'
+      const config = state.config ?? {}
+      const locale = resolveLocale(config)
+      const t = makeT(locale)
+      const enabled = config.codexQuotaEnabled === true && config.codexQuotaSidebar !== false
+      const source = config.codexQuotaSource ?? 'auto'
       const cached = useCodexQuota(enabled && !props.preview, source)
-      const snap = props.preview ? state.displayPreviewCodex ?? (codexQuotaCache.source === source ? codexQuotaCache : { status: 'idle' }) : cached
+      const snap = props.preview ? state.displayPreviewCodex ?? (codexQuotaCache.source === source ? codexQuotaCache : emptyQuota) : cached
       const refresh = useClickRefresh(props.preview ? null : enabled ? () => fetchCodexQuota(true, enabled, source) : () => props.api.updateConfig({ codexQuotaEnabled: true, codexQuotaSidebar: true }))
-      if (!enabled && (state.config?.codexQuotaSidebar === false || state.codexCompat?.enabled !== true)) return null
-      if (!enabled) return el('div', { 'data-cm-display': 'codex', className: 'cm-bbox cm-mm clickable' + (wide === false ? ' rail' : ''), ...clickableRefreshProps(refresh.busy, refresh.run) }, refresh.err || (wide === false ? 'Codex' : t('codexQuotaEnable')))
-      if (snap.status !== 'ok') return el('div', {
-        'data-cm-display': 'codex', className: 'cm-bbox cm-mm clickable' + (wide === false ? ' rail' : ''),
-        title: snap.message || t('codexQuotaUnavailable'), ...clickableRefreshProps(refresh.busy, refresh.run),
-      }, el('div', { className: 'cm-mm-title' }, wide === false ? 'Codex' : t('codexQuotaTitle')),
-      el('span', { className: 'cm-hint' }, wide === false ? '—' : snap.status === 'idle' || refresh.busy ? t('refreshing') : snap.message || t('codexQuotaUnavailable')))
+      if (!enabled && (config.codexQuotaSidebar === false || state.codexCompat?.enabled !== true)) return null
+      const card = {
+        'data-cm-display': 'codex', className: 'cm-bbox cm-mm clickable' + (wide === false ? ' rail' : '') + (refresh.busy ? ' busy' : ''),
+        ...clickableRefreshProps(refresh.busy, refresh.run),
+      }
+      const title = t('codexQuotaTitle')
+      if (!enabled) return el('div', card, refresh.err || (wide === false ? 'Codex' : t('codexQuotaEnable')))
+      const unavailable = snap.message || t('codexQuotaUnavailable')
+      if (snap.status !== 'ok') return el('div', { ...card, title: unavailable },
+        el('div', { className: 'cm-mm-title' }, wide === false ? 'Codex' : title),
+        el('span', { className: 'cm-hint' }, wide === false ? '—' : snap.status === 'idle' || refresh.busy ? t('refreshing') : unavailable))
+      const info = codexTools?.creditInfo(snap, locale === 'en')
       const views = [['five', 'codexQuotaFive', '5h'], ['weekly', 'codexQuotaWeek', '7d']].flatMap(([key, label, short]) => {
         const win = snap.windows[key]
         if (!win) return []
         const view = miniMaxRow(short, win, 'remaining', t, true)
-        const date = new Date(typeof win.resetsAt === 'string' ? win.resetsAt : NaN)
-        const reset = Number.isFinite(date.getTime()) ? t('codexQuotaReset', { time: date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) }) : ''
-        return [{ ...view, key, short, name: t(label), reset, win }]
+        const reset = info ? info.shortResets[key] : Number.isFinite(Date.parse(win.resetsAt))
+          ? new Date(win.resetsAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : ''
+        return [{ ...view, key, short, name: t(label), reset: reset && t('codexQuotaReset', { time: reset }), win }]
       })
       if (!views.length) return null
-      const level = views.some(v => v.pct >= 100) ? 'over' : views.some(v => v.pct >= 80) ? 'warn' : 'ok'
       const detail = [
-        t('codexQuotaTitle'),
-        ...views.map(view => view.name + ' · ' + view.text + (view.reset ? ' · ' + miniMaxResetText(view.win, t) : '')),
-        snap.fetchedAt > 0 ? t('goQuotaFetchedAt', { time: new Date(snap.fetchedAt).toLocaleTimeString() }) : null,
+        title,
+        ...views.map(v => {
+          const time = info?.resets[v.key]
+          const reset = time ? t('goResetAt', { time }) + ' (' + formatResetCountdown(v.win.resetsAt, t) + ')' : miniMaxResetText(v.win, t)
+          return v.name + ' · ' + v.text + (reset ? ' · ' + reset : '')
+        }),
+        info?.detail, snap.fetchedAt > 0 && t('goQuotaFetchedAt', { time: info?.fetched ?? new Date(snap.fetchedAt).toLocaleTimeString() }),
         ...clickRefreshTipLines(t, refresh),
       ].filter(Boolean).join('\n')
-      const body = el(Fragment, null,
+      const timeline = wide !== false && config.sidebarStyle === 'compact' && !config.sidebarSimple && props.api?.loadCodex
+      const standard = el(Fragment, null,
         el('div', { className: 'cm-bbox-head cm-codex-head' },
-          el('div', { className: 'cm-mm-title' }, t('codexQuotaTitle')),
-          el('div', { className: 'cm-codex-resets' }, ...views.filter(view => view.reset).map(view =>
-            el('span', { key: view.key, className: 'cm-mm-reset' }, (views.length > 1 ? view.short + ' · ' : '') + view.reset)))),
-        ...views.map(view => view.row))
-      const rail = el(Fragment, null, ...views.map(view => el('div', { className: 'cm-bbox-rail cm-num' }, view.text)))
+          el('div', { className: 'cm-mm-title' }, title),
+          el('div', { className: 'cm-codex-resets' }, ...views.filter(v => v.reset).map(v =>
+            el('span', { key: v.key, className: 'cm-mm-reset' }, (views.length > 1 ? v.short + ' · ' : '') + v.reset)))),
+        info?.badge,
+        ...views.map(v => v.row))
+      const body = timeline ? el(BillingStatistics, { ...props, load: timeline, view: 'timeline', views, resetCredits: snap.resetCredits, fallback: standard, quiet: true }) : standard
+      const rail = el(Fragment, null, ...views.map(v => el('div', { key: v.key, className: 'cm-bbox-rail cm-num cm-mm-row ' + v.level }, el('span', { className: 'cm-bbox-pct' }, v.text))))
       return el(Tooltip, { portal: true, label: el('span', { style: { whiteSpace: 'pre-line' } }, detail), side: 'right', delayMs: 300 },
-        el('div', {
-          ...hoverProps, 'data-cm-display': 'codex', className: 'cm-bbox cm-mm clickable' + (level === 'ok' ? '' : ' ' + level)
-            + (wide === false ? ' rail' : '') + (refresh.busy ? ' busy' : ''),
-          ...clickableRefreshProps(refresh.busy, refresh.run),
-        },
-          wide === false ? rail : body))
+        el('div', { ...hoverProps, ...card }, wide === false ? rail : body))
     }
 
     /** 通用 Coding Plan 侧边栏卡片(issue #31):每窗口一行进度条;文本窗口(余额等)整行文本。 */
@@ -3222,14 +3280,14 @@
       if (name === 'plan') return t('mimoWindowPlan')
       if (name === 'compensation') return t('mimoWindowCompensation')
       if (name === 'usage') return t('quotaUsedTotal')
-      if (['session', 'purchased_balance', 'included_balance'].includes(name)) return t(name)
+      if (['session', 'purchased_balance', 'included_balance', 'tokenPlusCash', 'tokenPlusVouchers', 'tokenPlusEstimate'].includes(name)) return t(name)
       if (name === 'balance') return t('codingPlanWindowBalance')
       return String(name).replace(/_/g, ' ')
     }
 
     function codingPlanWindowText(provider, name, win, t) {
       if (typeof win?.text !== 'string') return '—'
-      if (provider === 'ollama-cloud') return codingPlanWindowLabel(name, t) + ' ' + win.text
+      if (provider === 'ollama-cloud' || provider === 'tokenplus') return codingPlanWindowLabel(name, t) + ' ' + win.text
       return provider === 'kimi' && name === 'balance' ? t('codingPlanWindowBalance') + ' ' + win.text : win.text
     }
 
@@ -3509,12 +3567,14 @@
       openrouter: 'OR',
       siliconflow: 'SF',
       commandcode: 'CC',
+      modelgo: 'ModelGo',
       'ollama-cloud': 'OL',
       clinepass: 'CP',
       scnet: 'SCNet',
       volcengine: 'Ark',
       'volcengine-agent': 'Ark Agent',
       qwen: 'Qwen',
+      tokenplus: 'TokenPlus',
       mimo: 'MiMo',
       'baidu-coding': '千帆',
       trae: 'Trae',
@@ -3658,30 +3718,20 @@
       }
       // Codex chip(issue #59):connect / subscription 在位且已登录时出现;5h + 周双窗口。
       // 独立于 Coding Plan 开关:即使 strip.plans 为 false,Codex chip 仍应渲染。
-      const codexWins = strip.enabled === true && config.codexQuotaEnabled === true && config.codexQuotaStrip !== false && codexQuotaCache.source === (config.codexQuotaSource ?? 'auto') && codexQuotaCache.status === 'ok' ? codexQuotaCache.windows : {}
-      const fiveWin = codexWins.five ?? null
-      const weekWin = codexWins.weekly ?? null
-      const pctOf = win => Math.max(0, Math.min(100, Math.round(Number(win.percent) || 0)))
-      if (fiveWin !== null || weekWin !== null) {
-        const fivePct = fiveWin === null ? null : pctOf(fiveWin)
-        const weekPct = weekWin === null ? null : pctOf(weekWin)
-        const worst = Math.max(fivePct ?? 0, weekPct ?? 0)
-        chips.push({
-          key: 'codex',
-          plan: 'codex',
-          label: 'Codex',
-          level: worst >= 100 ? 'over' : worst >= 80 ? 'warn' : 'ok',
-          tip: [t('codexQuotaTitle'), ...[['5h', fiveWin], [t('codingPlanRemain7d'), weekWin]].filter(([, win]) => win).map(([name, win]) =>
-            name + ': ' + quotaValueText(100 - pctOf(win), 'remaining', t)
-            + (typeof win.resetsAt === 'string' && Number.isFinite(Date.parse(win.resetsAt)) ? ' · ' + t('goResetAt', { time: new Date(win.resetsAt).toLocaleString() }) : '')),
-            codexQuotaCache.fetchedAt > 0 ? t('goQuotaFetchedAt', { time: new Date(codexQuotaCache.fetchedAt).toLocaleTimeString() }) : null,
-          ].filter(Boolean).join('\n'),
-          segs: [
-            fivePct === null ? null : { name: '5h', pct: 100 - fivePct },
-            weekPct === null ? null : { name: 'weekly', pct: 100 - weekPct },
-          ].filter(Boolean),
+      const codex = codexQuotaCache
+      if (strip.enabled === true && config.codexQuotaEnabled === true && config.codexQuotaStrip !== false && codex.source === (config.codexQuotaSource ?? 'auto') && codex.status === 'ok') {
+        const segs = ['five', 'weekly'].filter(key => codex.windows[key]).map(key => ({
+          name: key === 'five' ? '5h' : key, pct: 100 - planWindowUsedPct(codex.windows[key]),
+        }))
+        const worst = Math.min(...segs.map(s => s.pct))
+        if (segs.length) chips.push({
+          key: 'codex', plan: 'codex', label: 'Codex',
+          level: worst <= 0 ? 'over' : worst <= 20 ? 'warn' : 'ok',
+          tip: codexTools?.stripTip(codex, t, resolveLocale(config) === 'en') ?? t('codexQuotaTitle'),
+          segs,
         })
       }
+
       // 跟随当前会话(issue #661):开关打开时只保留当前会话所用套餐的 chip,预算 chip 不受影响。
       const shown = strip.followSession === true ? sessionChipsOf(chips, sessionPlanId) : chips
       if (shown.length === 0) return null
@@ -3939,7 +3989,7 @@
 
     // 上游 v1.9.x:侧边栏图标/呈现层抽成按需分块(sidebarStyle: 'icons' 时懒加载)。
     const loadSidebarIcons = () => require.async('./client.sidebar-icons.js').then(module => module.mount({
-      makeT, resolveLocale, peakViewWithSource, usePeakClock, phaseLabelKeys, countdownText, codexQuotaSnapshot,
+      makeT, resolveLocale, peakViewWithSource, usePeakClock, phaseLabelKeys, countdownText, codexQuotaSnapshot, creditSummary: (snap, en) => codexTools?.creditInfo(snap, en).summary,
       displayCostOf, formatMoneyUsd, formatBalanceMoney, isBalanceHidden, balancePrivacy, sidebarTodayValue, CODING_PLAN_ROWS,
     }))
 

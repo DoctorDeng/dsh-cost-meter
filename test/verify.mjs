@@ -16,6 +16,7 @@ import './statistics-timeout.mjs'
 import './pi-ai-codex-quota.mjs'
 import './chatgpt-sub-quota.mjs'
 import './pi-ai-codex-client.mjs'
+import './codex-reset-credits.mjs'
 import { readFileSync, rmSync as removeFixtureFiles, mkdirSync, writeFileSync, readdirSync, mkdtempSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join, dirname, resolve } from 'node:path'
@@ -246,7 +247,7 @@ console.log('[ok] 浏览器端 bundle 语法门禁(client.js vm 编译)通过')
   assert.ok(!clientSrc.includes("sources.length > 1 ? el('button'"), 'gateway 删除来源按钮不再按数量门控(单来源可删)')
   // 额度区统一后(四类卡片共用 QuotaCard 外壳),折叠头部由 collapseHeader 统一产出;
   // 原先网关来源卡自带的 collapseHeader(open, () => toggleSource(s.id)) 调用形式随之外移。
-  assert.ok(/collapseHeader\(open === true, onToggleOpen, name\)/.test(clientSrc), 'gateway 来源卡片标题行走折叠头部(统一外壳经 collapseHeader 产出)')
+  assert.ok(clientSrc.includes('collapseHeader(open === true, onToggleOpen, props.heading ?? name)'), '额度卡片通过统一折叠头部展示名称或带标记的标题')
   assert.ok(clientSrc.includes("gatewaySourceFetchedAt: '抓取于 {time}'"), 'gatewaySourceFetchedAt 中文文案存在')
   assert.ok(clientSrc.includes("gatewaySourceFetchedAt: 'fetched {time}'"), 'gatewaySourceFetchedAt 英文文案存在')
   console.log('[ok] 网关额度设置 UI 回归(单来源可删 + 折叠标题行 + fetchedAt 文案)通过')
@@ -1140,11 +1141,13 @@ const officialHosts = {
   'ollama-cloud': ['ollama.com'],
   clinepass: ['api.cline.bot'],
   openkodo: ['api.openkodo.dev'],
+  modelgo: ['modelgo-web-api.modelgo.ai'],
   scnet: [],
   volcengine: ['open.volcengineapi.com'],
   'volcengine-agent': ['open.volcengineapi.com'],
   qwen: [],
-  mimo: ['platform.xiaomimimo.com'],
+  mimo: ['mimo.mi.com'],
+  tokenplus: ['www.tokenplus.cn'],
   'baidu-coding': ['console.bce.baidu.com'],
 }
 for (const id of CODING_PLAN_PROVIDER_IDS) {
@@ -4797,7 +4800,7 @@ console.log('[ok] OpenRouter/SiliconFlow/CommandCode 解析器与白名单通过
     assert.equal(pkg.dependencies[name], undefined, `${name} 由宿主提供，不打包独立生产副本(#106)`)
     assert.equal(typeof pkg.peerDependencies[name], 'string', `${name} 声明宿主 peer 契约`)
     const pinned = pkg.devDependencies[name]
-    assert.equal(pinned, '0.3.0-rc.4', `${name} 开发依赖与当前验证的 DSH 版本一致`)
+    assert.equal(pinned, '0.3.0-rc.5', `${name} 开发依赖与当前验证的 DSH 版本一致`)
     assert.ok(wsYaml.includes(`'${name}@${pinned}'`), `workspace 排除表与锁版一致(${name}@${pinned})`)
   }
   // DSH 0.3 的宿主模块要求 Cordis 4.2；开发回归显式锁定同一代，
@@ -7033,6 +7036,7 @@ await import('./tokenrhythm-balance.mjs')
 await import('./gateway-retry.mjs')
 await import('./gateway-magpie.mjs')
 await import('./openkodo-quota.mjs')
+await import('./modelgo-balance.mjs')
 await import('./cache-lifecycle.mjs')
 await import('./core-boundaries.mjs')
 await import('./go-credentials.mjs')
@@ -7040,6 +7044,7 @@ await import('./go-authentication.mjs')
 await import('./commandcode-auth.mjs')
 await import('./commandcode-monthly.mjs')
 await import('./model-labels.mjs')
+await import('./quota-price-routes.mjs')
 await import('./session-list-costs.mjs')
 await import('./balance-credentials.mjs')
 await import('./account-balance.mjs')
@@ -7090,6 +7095,7 @@ await import('./gpt-astra-pricing.mjs')
 await import('./gpt-63-astra-pricing.mjs')
 await import('./pricing-model-matching.mjs')
 await import('./provider-pricing-coverage.mjs')
+await import('./december-23-pricing.mjs')
 await import('./ollama-cloud-pricing.mjs')
 await import('./volcengine-pricing.mjs')
 await import('./volcengine-quota-errors.mjs')
@@ -7106,6 +7112,7 @@ await import('./native-search-billing.mjs')
 await import('./native-search-fetch.mjs')
 await import('./external-usage.mjs')
 await import('./turn-cost.mjs')
+await import('./session-presentation.mjs')
 await import('./billing-history.mjs')
 await import('./pricing-history-performance.mjs')
 await import('./price-multiplier.mjs')
@@ -7137,6 +7144,8 @@ await import('./workbuddy-accounts.mjs')
 await import('./workbuddy-xdpool.mjs')
 await import('./workbuddy-host.mjs')
 await import('./mimo-enable-flow.mjs')
+await import('./mimo-legacy-flow.mjs')
+await import('./tokenplus.mjs')
 await import('./mimo-v26-pricing.mjs')
 await import('./host-locale.mjs')
 await import('./host-locale-client.mjs')
@@ -7175,6 +7184,7 @@ await import('./opendesign-preflight.mjs')
 await import('./opendesign-credentials.mjs')
 await import('./opendesign-login.mjs')
 await import('./opendesign-login-service.mjs')
+await import('./opendesign-native-accounts.mjs')
 await import('./pocket-layout-static.mjs')
 await import('./skin-occlusion-static.mjs')
 console.log('[ok] 全部验证通过')

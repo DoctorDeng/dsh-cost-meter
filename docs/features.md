@@ -10,10 +10,7 @@
 
 [计费统计与调用明细](billing-statistics.md#简体中文) · [上下文费用](context-costs-design.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/conversation-dark.png">
-  <img src="images/conversation-light.png" alt="会话费用、套餐额度与账户余额" width="1280">
-</picture>
+[![DeepSeek Harness 桌面端会话，显示账户余额、本轮费用与 Codex 套餐额度](images/conversation-light.png)](images/conversation-light.png)
 
 | 会话费用分布 | 父子代理费用归属 |
 | --- | --- |
@@ -24,6 +21,10 @@
 | [![步骤费用热力图](images/step-costs.png)](images/step-costs.png) | [![调用单价与 Token](images/call-details.png)](images/call-details.png) |
 
 ## 统计、预算与导出
+
+今日会话与排行优先展示当前会话名。开启「本会话费用包含子代理」后，两处都会把普通子代理费用归到父会话。Mnemon 空闲复盘按类型汇总，展开可逐次核对。在显示设置的「后台任务的父会话 ID 前缀」中可为其他插件添加规则，每行填写 `前缀=显示名称`，例如 `daily-review-owner-=每日复盘`。
+
+展开「本轮费用」可单独查看本轮子代理的调用和后台任务。后台任务按启动时间归入同一工作区最近开始的主对话轮次，可能并非由该轮触发。最新一轮展开时约每 8 秒更新一次。附加金额只用于面板内的合计，不会重复写入账本。
 
 按日期、渠道和模型筛选费用，查看 API 费用、Plan 等值、缓存命中率、Token 构成及模型排行。预算支持今日、本月、累计和自定义日期，达到阈值时提示。CSV 汇总、CSV 调用明细和 JSON 导出支持单个或全部保留会话的费用记录。
 
@@ -40,6 +41,8 @@
 ## 订阅额度与账户余额
 
 套餐卡片显示可用窗口、用量百分比和重置时间；已启用的套餐缺少凭据或查询失败时保留状态及重试入口。支持 Codex / ChatGPT 订阅来源、OpenCode Go、Coding Plan 厂商和 WorkBuddy 积分。CLIProxyAPI 和 Antigravity-Manager 按账号展示额度，自定义余额可配置 HTTP 端点、凭据引用、响应提取规则和控制台链接。
+
+Codex 侧栏的 5h、7d 窗口独立预警。选择紧凑布局时，灰色表示已用额度，右侧彩色表示剩余，竖线表示窗口已过时间。灰色超过竖线表示消耗快于时间进度。没有有效重置时间时不显示时间刻度；悬停可查看详情。数据源提供重置券时，卡片显示可用次数，紧凑布局用 ▽ 标出已知到期位置，悬停可查看香港时间（HKT）和各窗口可提前重置的时长。
 
 智谱 GLM Coding Plan 的默认账号可直接使用 DSH 为 `zai-coding-cn` 保存的 `ZAI_CODING_CN_API_KEY`，该密钥仅用于 `open.bigmodel.cn`。已有的 `ZAI_API_KEY` 优先。若各接口均拒绝该密钥，插件会尝试国内凭据并在成功后注明来源。单独添加的查询账号只使用自己的密钥。
 
