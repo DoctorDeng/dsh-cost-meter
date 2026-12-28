@@ -1,11 +1,44 @@
 // dsh-cost-meter 客户端源码片段 3/3:非独立模块,按文件名排序由 scripts/build.mjs 拼接构建(见片段 01 头注释)。
     // ── 设置页「费用」 ──────────────────────────────────────────────────────
 
+    function ledgerMoney(row, config) {
+      if (row.attempts?.unknown && !row.calls && !row.cost) return '—'
+      const usd = displayCostOf(row, config)
+      const shown = formatMoneyUsd(usd, config)
+      // A tiny charge must not look free just because the configured precision is low.
+      return usd > 0 && shown === formatMoneyUsd(0, config) ? formatMoneyUsd(usd, { ...config, decimals: 10 }) : shown
+    }
+
+    // These are parts of the displayed amount, never additional charges.
+    function attemptCosts({ attempts }, config, money, hint = false) {
+      if (!attempts) return null
+      const en = resolveLocale(config) === 'en'
+      const parts = [], labels = []
+      for (const [key, label] of [['failed', en ? 'Failed calls' : '其中失败'], ['retried', en ? 'Successful retries' : '重试成功']]) {
+        const row = attempts[key]
+        if (!row?.calls) continue
+        const value = displayCostOf(row, config)
+        const shown = row.unpriced && !value ? null : money ? money(value) : ledgerMoney(row, config)
+        labels.push(label + ' ' + (shown ?? (en ? 'unpriced' : '未定价')))
+        parts.push(el('div', { key }, label + ' ' + row.calls + (en ? '' : ' 次'),
+          shown ? el('strong', null, ' · ' + shown) : null,
+          row.unpriced ? (en ? ' · unpriced ' : ' · 无单价 ') + row.unpriced + (en ? '' : ' 次') : null))
+      }
+      if (attempts.unknown) labels.push(attempts.unknown + (en ? ' unknown' : ' 次费用未知'))
+      if (hint) return labels.join(' · ') || undefined
+      if (attempts.unknown) parts.push(el('div', { key: 'unknown' }, en
+        ? 'Failed without usage: ' + attempts.unknown + ' · cost unknown'
+        : attempts.unknown + ' 次失败无回执，费用未知'))
+      if (!parts.length) return null
+      return el(money ? 'div' : 'details', { className: 'cm-attempts' },
+        money ? null : el('summary', { style: { cursor: 'pointer' } }, labels.join(' · ')), parts)
+    }
+
     function Card(props) {
       return el('div', { className: 'cm-card' },
         el('p', { className: 'cm-card-title' }, props.title),
         el('div', { className: 'cm-card-value cm-num' }, props.value),
-        el('p', { className: 'cm-card-sub' }, props.sub))
+        el('p', { className: 'cm-card-sub' }, props.sub), props.breakdown)
     }
 
     const loadedPages = new WeakMap()
@@ -105,7 +138,7 @@
     // History and cross-day ranking are only used on the usage tab.
     function sessionPanel(props, view) {
       return el(BillingStatistics, { ...props, view, load: props.api.loadSettingsOverview,
-        makeT, displayCostOf, collapseHeader, sessionCell })
+        makeT, displayCostOf, collapseHeader, sessionCell, ledgerMoney, attemptCosts, Tooltip })
     }
     const HistoryPanel = props => sessionPanel(props, 'history')
     const SessionRankPanel = props => sessionPanel(props, 'rank')
@@ -128,7 +161,7 @@
             el('td', { className: 'num' }, formatTokens(session.input)),
             el('td', { className: 'num' }, formatTokens(session.cacheRead + session.cacheWrite)),
             el('td', { className: 'num' }, formatTokens(session.output)),
-            el('td', { className: 'num' }, formatMoneyUsd(displayCostOf(session, state.config), state.config)))))))
+            el('td', { className: 'num', title: attemptCosts(session, state.config, null, true) }, ledgerMoney(session, state.config)))))))
     }
 
     function sessionCell(session, showId, t, config) {
@@ -361,8 +394,7 @@
           const value = event.target.value
           delete modelPlans[r.key]
           if (value.startsWith('plan:')) { models[r.key] = 'plan'; modelPlans[r.key] = value.slice(5) }
-          else if (value === 'auto') delete models[r.key]
-          else models[r.key] = value
+          else models[r.key] = value // Send 'auto' explicitly so a merged patch can remove the saved override.
           setDraft({ ...draft, planBilling: { ...draft.planBilling, models, modelPlans } })
         } },
         el('option', { value: 'auto' }, t('billingClassAuto')),
@@ -521,29 +553,34 @@
       const { name, enabled, saved, busy, open, statusNode, configNode, errorMsg, onToggle, onRefresh, onLogin, loginRequired, onRemove, onToggleOpen, t } = props
       const expandable = configNode != null
       const [confirmRemove, setConfirmRemove] = useState(false)
+      const toggleLabel = props.toggleLabel ?? t('quotaQuery')
+      const pending = saved?.enabled !== true || saved.display === 'off' && saved.showInComposer !== true
       const buttonAction = loginRequired ? onLogin : onRefresh
       const buttonText = busy === true ? t(loginRequired ? 'loggingIn' : 'refreshing') : loginRequired ? t('loginCodingPlan') : t('refresh')
       return el('div', { ref: card, 'data-quota-plan': props.planId, tabIndex: props.targeted ? -1 : undefined, className: 'cm-budget cm-quota-card' },
         el('div', { className: 'cm-budget-head' },
-          el('label', { className: 'cm-check' },
-            el('input', { type: 'checkbox', 'aria-label': t('enable') + ': ' + name, checked: enabled === true, onChange: event => onToggle(event.target.checked) })),
+          el('label', { className: 'cm-check cm-quota-toggle' },
+            el('input', { type: 'checkbox', role: 'switch', 'aria-label': toggleLabel + ' · ' + name, checked: enabled === true, onChange: event => onToggle(event.target.checked) }),
+            toggleLabel),
           el('div', { className: 'cm-quota-name' },
             expandable ? collapseHeader(open === true, onToggleOpen, props.heading ?? name) : el('h3', { className: 'cm-h' }, name)),
           enabled && props.onSidebar ? el('label', { className: 'cm-check cm-quota-sidebar' },
             el('input', { type: 'checkbox', checked: ['both', 'sidebar'].includes(props.display),
               'aria-label': name + ' · ' + t('quotaSidebar'), onChange: event => props.onSidebar(event.target.checked ? 'both' : 'settings') }), t('quotaSidebar')) : null,
-          props.onHide && el('button', { type: 'button', className: 'cm-btn small', onClick: props.onHide,
-            'aria-label': t('quotaHide') + ' · ' + name }, t('quotaHide')),
-          onRemove ? confirmRemove ? el(Fragment, null,
-            el('button', { type: 'button', className: 'cm-btn small', onClick: () => { setConfirmRemove(false); onRemove() } }, t('quotaRemoveConfirm')),
-            el('button', { type: 'button', className: 'cm-btn small', onClick: () => setConfirmRemove(false) }, t('cancel')))
-            : el('button', { type: 'button', className: 'cm-btn small', onClick: () => setConfirmRemove(true) }, t('quotaRemove')) : null,
-          el('button', {
-            className: 'cm-btn small', onClick: buttonAction,
-            disabled: busy === true || enabled !== true || saved?.enabled !== true || saved.display === 'off' && saved.showInComposer !== true,
-            title: enabled !== true ? t('quotaEnableFirst') : saved?.enabled !== true || saved.display === 'off' && saved.showInComposer !== true ? t('quotaRefreshReady') : loginRequired ? t('loginCodingPlan') : t('refresh'),
-          }, buttonText)),
-        statusNode, props.priceAction,
+          el('div', { className: 'cm-quota-actions' },
+            props.modelSetup?.trigger,
+            props.onHide && el('button', { type: 'button', className: 'cm-btn small', onClick: props.onHide,
+              'aria-label': t('quotaHide') + ' · ' + name }, t('quotaHide')),
+            onRemove ? confirmRemove ? el(Fragment, null,
+              el('button', { type: 'button', className: 'cm-btn small', onClick: () => { setConfirmRemove(false); onRemove() } }, t('quotaRemoveConfirm')),
+              el('button', { type: 'button', className: 'cm-btn small', onClick: () => setConfirmRemove(false) }, t('cancel')))
+              : el('button', { type: 'button', className: 'cm-btn small', onClick: () => setConfirmRemove(true) }, t('quotaRemove')) : null,
+            el('button', {
+              className: 'cm-btn small', onClick: buttonAction,
+              disabled: busy === true || enabled !== true || pending,
+              title: t(enabled !== true ? 'quotaEnableFirst' : pending ? 'quotaRefreshReady' : loginRequired ? 'loginCodingPlan' : 'refresh'),
+            }, buttonText))),
+        statusNode, props.priceAction, props.modelSetup?.panel,
         expandable && open === true ? el('div', { className: 'cm-collapse-body' }, configNode) : null,
         errorMsg != null ? el('div', { className: 'cm-msg ' + errorMsg.kind }, errorMsg.text) : null)
     }
@@ -581,22 +618,21 @@
     /** 额度窗口行(Go 与 Coding Plan 共用):无百分比的文本窗口显示为纯文本行。 */
     const quotaWindowRow = (t, label, win, direction, main, key = label) => {
       if (win?.status === 'rate-limited') label += ' · ' + t('goLimited')
+      const resets = win?.resetsAt && el('span', { className: 'cm-go-reset' },
+        t('goResetAt', { time: new Date(win.resetsAt).toLocaleString() }))
       if (typeof win?.percent !== 'number') {
         return el('div', { key, className: 'cm-go-row' + (main ? ' main' : '') },
           el('span', { className: 'cm-go-label' }, label),
-          el('span', { className: 'cm-go-num' }, typeof win?.text === 'string' ? win.text : '—'))
+          el('span', { className: 'cm-go-num' }, typeof win?.text === 'string' ? win.text : '—'), resets)
       }
       const percent = Math.max(0, Math.min(100, Number(win.percent) || 0))
       const barView = simpleBarByDirection(percent, direction)
-      const resets = typeof win.resetsAt === 'string' && win.resetsAt.length > 0
-        ? t('goResetAt', { time: new Date(win.resetsAt).toLocaleString() })
-        : ''
       return el('div', { key, className: 'cm-go-row' + (main ? ' main' : '') },
         el('span', { className: 'cm-go-label' }, label),
         el('div', { className: 'cm-go-bar' },
           el('div', { className: 'cm-go-fill', style: { width: barView.width + '%' } })),
         el('span', { className: 'cm-go-num' }, barView.label === null ? '—' : t('goQuotaPercent', { percent: String(Math.round(barView.label)) })),
-        resets ? el('span', { className: 'cm-go-reset' }, resets) : null)
+        resets)
     }
     function CustomBalanceEntryPanel(props) {
       return el(BillingStatistics, { ...props, mode: 'custom-balance', load: loadPlanSettings })
@@ -642,8 +678,9 @@
             ? el('div', { className: 'cm-bal-line err' }, goQuota.message || t('unknownError'))
             : goQuota.status === 'off' && goQuota.message
               ? el('p', { className: 'cm-note' }, goQuota.message)
-              : el('div', { className: 'cm-bal-line' }, t('goQuotaNotQueried'))
+              : null
       return el(QuotaCard, {
+        modelSetup: props.modelSetup,
         display: (draft ?? config).goQuota?.display, onSidebar: value => setGoQuota('display', value),
         onHide: props.onHide, name: t('goQuotaTitle'), enabled, saved: config.goQuota, busy, open, statusNode: el(Fragment, null, goQuota.accountLabel && el('strong', null, goQuota.accountLabel), body, props.accountRows), errorMsg: msg,
         configNode: el(GoQuotaSettings, { config, goQuota, draft, setDraft, t, api, connection: props.connection }), onToggleOpen: () => setOpen(v => !v),
@@ -684,7 +721,7 @@
     /** 单个 Coding Plan 订阅卡片(11 家共用:开关在标题行,展示/间隔/计划额度/凭据收在展开区)。 */
     let planSettingsPage
     function loadPlanSettings() {
-      return planSettingsPage ??= require.async('./client.plan-accounts.js').then(module => module.mount({ formatTokens, collapseHeader, planProviderLabelOf, Tooltip, GoQuotaCard, sortQuotaCards, CODING_PLAN_ROWS, GATEWAY_PROVIDERS, miniMaxRow, miniMaxResetText, GATEWAY_PROVIDER_LABELS, useQuotaRefresh, miniMaxWindowsOf, MiniMaxPlanCard, barDirectionOf, quotaWindowRow, codingPlanWindowLabel, quotaLabel, codingPlanWindowEntries, numInput, CredentialField, QuotaCard, gatewayWindowReading, resolveLocale, formatMoneyUsd, formatBalanceMoney, quotaPlacementValue, quotaPlacementPatch, quotaPlacementOptions, displayOptions, BalanceBar, segmentsForCustomBalance, customBalanceUnitOf, customBalanceDetailText, formatCustomBalanceMoney, resolveCustomBalanceLabel })).catch(error => { planSettingsPage = null; throw error })
+      return planSettingsPage ??= require.async('./client.plan-accounts.js').then(module => module.mount({ formatTokens, collapseHeader, planProviderLabelOf, planProviderIdOfLocal, Tooltip, GoQuotaCard, sortQuotaCards, CODING_PLAN_ROWS, GATEWAY_PROVIDERS, miniMaxRow, miniMaxResetText, GATEWAY_PROVIDER_LABELS, useQuotaRefresh, miniMaxWindowsOf, MiniMaxPlanCard, barDirectionOf, quotaWindowRow, codingPlanWindowLabel, quotaLabel, codingPlanWindowEntries, numInput, CredentialField, QuotaCard, gatewayWindowReading, resolveLocale, formatMoneyUsd, formatBalanceMoney, quotaPlacementValue, quotaPlacementPatch, quotaPlacementOptions, displayOptions, BalanceBar, segmentsForCustomBalance, customBalanceUnitOf, customBalanceDetailText, formatCustomBalanceMoney, resolveCustomBalanceLabel })).catch(error => { planSettingsPage = null; throw error })
     }
     function PlanQuotaCard(props) { return el(BillingStatistics, { ...props, load: loadPlanSettings }) }
     function AccountCredentialLauncher(props) {
@@ -698,89 +735,10 @@
       return el(PlanQuotaCard, { ...props, mode: 'quotas' })
     }
 
-    // ── Token 用量统计(历史总量 + 每日格子热图;显示位置可配) ────────────────
-
-    const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-    /** 单日 token 总量(输入 + 缓存读写 + 输出)。 */
-    const dayTokensOf = day => (day.input ?? 0) + (day.output ?? 0) + (day.cacheRead ?? 0) + (day.cacheWrite ?? 0)
-
     function UsagePanel(props) {
-      const costStore = props.useCost ? props.useCost(s => s) : undefined
-      const state = props.state ?? costStore?.state
-      if (!state) return null
-      const config = state.config
-      const locale = resolveLocale(config)
-      const t = props.t ?? makeT(locale)
-      const history = Array.isArray(state.history) ? state.history : []
-      if (history.length === 0) {
-        return el('div', null,
-          el('h3', { className: 'cm-h' }, t('usageTitle')),
-          el('p', { className: 'cm-empty' }, t('usageEmpty')))
-      }
-      const todayKey = state.meta?.dayKey ?? ''
-      // Codex 用量图风格:最近 26 周的方格热图(列 = 周、行 = 周一至周日),
-      // 格子 aspect-ratio 自适应,横向铺满整个设置页宽度;未来日与零消耗日同款格子,矩形完整;
-      // 月份标签在网格下方,标在月份变化的列;无星期标签(与参考样式一致)。
-      const byDate = new Map(history.map(day => [day.date, day]))
-      const dayKeyOf = d => {
-        const pad = n => String(n).padStart(2, '0')
-        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
-      }
-      const today = new Date()
-      today.setHours(0, 0, 0, 0)
-      const end = new Date(today)
-      end.setDate(end.getDate() + (6 - (today.getDay() + 6) % 7)) // 对齐到本周周日
-      const WEEKS = 26
-      const columns = []
-      const monthLabels = []
-      let lastMonth = -1
-      for (let w = WEEKS - 1; w >= 0; w -= 1) {
-        for (let i = 0; i < 7; i += 1) {
-          const d = new Date(end)
-          d.setDate(d.getDate() - (w * 7 + (6 - i)))
-          const day = byDate.get(dayKeyOf(d))
-          columns.push(day !== undefined ? { day, tokens: dayTokensOf(day) } : { day: { date: dayKeyOf(d) }, tokens: 0 })
-        }
-        const m = new Date(end)
-        m.setDate(m.getDate() - (w * 7 + 6))
-        monthLabels.push(m.getMonth() !== lastMonth ? (locale === 'en' ? EN_MONTHS[m.getMonth()] : String(m.getMonth() + 1) + '月') : '')
-        lastMonth = m.getMonth()
-      }
-      const maxDay = Math.max(...columns.map(x => x.tokens), 1)
-      const levelOf = tokens => {
-        const ratio = tokens / maxDay
-        return ratio < 0.25 ? 1 : ratio < 0.5 ? 2 : ratio < 0.75 ? 3 : 4
-      }
-      const cell = entry => {
-        const { day, tokens } = entry
-        const cls = 'cm-ug-cell' + (tokens > 0 ? ' l' + levelOf(tokens) : '') + (day.date === todayKey ? ' today' : '')
-        const tip = t('usageDay', {
-          date: day.date,
-          tokens: formatTokens(tokens),
-          input: formatTokens(day.input ?? 0),
-          cache: formatTokens((day.cacheRead ?? 0) + (day.cacheWrite ?? 0)),
-          output: formatTokens(day.output ?? 0),
-          calls: day.calls ?? 0,
-          cost: formatMoneyUsd(displayCostOf(day, config), config),
-        })
-        return el(Tooltip, { key: day.date, label: tip, side: 'top', delayMs: 200 },
-          el('div', { className: cls }))
-      }
-      const total = state.total
-      return el('div', { className: 'cm-ug' },
-        el('h3', { className: 'cm-h' }, t('usageTitle')),
-        el('div', { className: 'cm-ug-total' }, t('usageTotal', {
-          tokens: formatTokens(dayTokensOf(total)),
-          input: formatTokens(total.input ?? 0),
-          cache: formatTokens((total.cacheRead ?? 0) + (total.cacheWrite ?? 0)),
-          output: formatTokens(total.output ?? 0),
-          calls: total.calls ?? 0,
-        })),
-        el('div', { className: 'cm-ug-grid', style: { gridTemplateColumns: 'repeat(' + WEEKS + ',1fr)' } },
-          columns.map(cell)),
-        el('div', { className: 'cm-ug-months', style: { gridTemplateColumns: 'repeat(' + WEEKS + ',1fr)' } },
-          monthLabels.map((m, i) => el('span', { key: 'm' + String(i), className: 'cm-ug-monthc' }, m))))
+      const snapshot = props.useCost?.(s => s)
+      const state = props.state ?? snapshot?.state
+      return state ? sessionPanel({ ...props, state }, 'usage') : null
     }
 
     // ── Codex 订阅兼容(契约 E) ────────────────────────────────────────────────
@@ -802,8 +760,8 @@
     function CostOverview(props) {
       const snapshot = props.useCost?.(s => s)
       return el(BillingStatistics, { state: snapshot?.state, snapshot, api: props.api, load: props.api.loadSettingsOverview,
-        helpers: { makeT, Card, BillingAccuracyNote, displayCostOf, quotaWindowRow, codingPlanWindowLabel, quotaLabel, formatBalanceMoney,
-          formatCustomBalanceMoney, CODING_PLAN_ROWS, UsagePanel, TodaySessions, BudgetBoxContent, useCodexQuota, codingPlanWindowEntries } })
+        helpers: { makeT, Card, ledgerMoney, attemptCosts, BillingAccuracyNote, displayCostOf, quotaWindowRow, codingPlanWindowLabel, quotaLabel, formatBalanceMoney,
+          formatCustomBalanceMoney, CODING_PLAN_ROWS, Tooltip, TodaySessions, BudgetBoxContent, useCodexQuota, codingPlanWindowEntries } })
     }
 
     // 只提示这次新增的额度。两个设置入口共用标记，存储不可用时在本次加载内去重。
@@ -1061,30 +1019,14 @@
         // 汇总卡片(今日卡片受 hideTodayCost 门控,issue #46;金额为真金白银口径,issue #64)
         el('div', { className: 'cm-overview-grid' },
         el('div', { className: 'cm-cards', style: { '--cm-overview-count': config.hideTodayCost === true ? 2 : 3 } },
-          config.hideTodayCost === true ? null : el(Card, {
-            title: t('cardToday'),
-            value: formatMoneyUsd(displayCostOf(state.today, config), config),
-            sub: t('callsTokens', {
-              calls: state.today.calls,
-              input: formatTokens(state.today.input),
-              cache: formatTokens(state.today.cacheRead + state.today.cacheWrite),
-              output: formatTokens(state.today.output),
-            }),
-          }),
-          el(Card, {
-            title: t('cardMonth'),
-            value: formatMoneyUsd(displayCostOf(state.month, config), config),
-            sub: t('callsTokens', {
-              calls: state.month.calls,
-              input: formatTokens(state.month.input),
-              cache: formatTokens(state.month.cacheRead + state.month.cacheWrite),
-              output: formatTokens(state.month.output),
-            }),
-          }),
-          el(Card, {
-            title: t('cardTotal'),
-            value: formatMoneyUsd(displayCostOf(state.total, config), config),
-            sub: t('cardTotalSub', { calls: state.total.calls }),
+          [['today', 'cardToday'], ['month', 'cardMonth'], ['total', 'cardTotal']].map(([key, label]) => {
+            if (key === 'today' && config.hideTodayCost === true) return null
+            const day = state[key]
+            return el(Card, { key, title: t(label), value: ledgerMoney(day, config),
+              breakdown: key === 'total' ? attemptCosts(day, config) : null,
+              sub: key === 'total' ? t('cardTotalSub', { calls: day.calls }) : t('callsTokens', {
+                calls: day.calls, input: formatTokens(day.input), cache: formatTokens(day.cacheRead + day.cacheWrite), output: formatTokens(day.output),
+              }) })
           }))),
         el(BillingStatistics, { state, t, api, load: api.loadPricing, mode: 'external', quiet: true, helpers: { Card, displayCostOf } }),
         // 快照时点与 tokens 口径脚注(用户实测对账疑问:官方 5.64 vs 本地 5.78):
@@ -1130,6 +1072,7 @@
         : null,
         // ── 额度:订阅 / OpenCode Go / 网关 / 自定义余额统一成一串卡片 ──
         tab === 'quotas' ? el(QuotasSection, { key: 'quotas', state, api, t, draft, setDraft, openDisplay: () => setTab('display'), targetPlan: quotaTarget,
+          modelPage: BillingStatistics, saveError: saveState.status === 'error',
           useSessions: props.useSessions, visibleSessionId, billingClassOfLocal,
           openPrice: key => { setPriceTarget(key); setPricingView('models'); setTab('pricing') } })
         : null,
@@ -1137,7 +1080,7 @@
         tab === 'usage' ? el(Fragment, { key: 'usage' },
         // Token 用量统计(position=cost 时留在费用分节;移至通用/独立分节后不在此渲染)
         (!USAGE_POSITION_SWITCHABLE || (config.usage?.position ?? 'cost') === 'cost')
-          ? el(UsagePanel, { state, t, locale })
+          ? el(UsagePanel, { state, api })
           : null,
         // 按模型统计(今日/近90天:费用、token、缓存命中率、性价比)
         el(ModelStatsPanel, { state, config: draft ?? config, t, draft, setDraft }),
@@ -1427,7 +1370,7 @@
 
       const receive = async (promise, errorKey = 'rpcSyncFailed', valueMessage = false) => {
         const result = await promise
-        if (result === null || typeof result !== 'object' || result.ok !== true) throw new Error(result?.error?.message ?? (valueMessage ? result?.value?.message : undefined) ?? rpcT()(errorKey))
+        if (result?.ok !== true) throw new Error(result?.error?.message ?? (valueMessage ? result?.value?.message : undefined) ?? rpcT()(errorKey))
         if (result.value.state !== undefined) store.set({ status: 'ready', error: null, state: result.value.state })
         return result.value
       }
@@ -1449,6 +1392,7 @@
         loadStatistics: () => loadPage('statistics'),
         loadOpenRouter: () => loadPage('openrouter'),
         loadCommandCode: () => loadPage('commandcode'),
+        loadQuotaModels: () => loadPage('quota-models'),
         // The lazy chunk mounts its own auth descriptor; call only after that page is loaded.
         superGrokAuth: request => loadPage('supergrok-auth').then(() => call('superGrokAuth', [request])),
         loadCommunity: () => loadPage('community'),
@@ -1461,6 +1405,7 @@
         },
         loadDisplay: () => Promise.all([loadPage('display'), loadPage('sidebar-order')]).then(([view]) => view),
         loadCodex: () => loadPage('codex'),
+        readForecast: () => call('getCodexResetForecast'),
         reload,
         updateConfig: async patch => {
           const { activeLocale: _local, ...savedPatch } = patch
@@ -1550,10 +1495,14 @@
           return desktopTrae?.refresh() ?? result
         },
         loginCodingPlan: async provider => receive(costMeter.loginCodingPlan(provider)),
+        scnetConsole: action => receive(costMeter.scnetConsole(action)),
         // OpenDesign 设备码授权:一次点击 = 开授权页 + 轮询 + 写凭据库 + 立刻刷新额度。
         loginOpenDesign: async () => receive(costMeter.loginOpenDesign()),
         // 密钥写入/清除(v1.6.8):值只沿此通道单向送入 DSH 凭据库,服务端永不回传明文。
-        setCredential: async (target, value) => receive(costMeter.setCredential(target, value), 'rpcSyncFailed', true),
+        async setCredential(target, value) {
+          try { return await receive(costMeter.setCredential(target, value)) }
+          catch { return { ok: false, message: rpcT()('rpcSyncFailed') } }
+        },
         clearCredential: async target => receive(costMeter.clearCredential(target), 'rpcSyncFailed', true),
       }
 

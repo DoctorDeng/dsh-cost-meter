@@ -23,6 +23,7 @@ import { javascriptLiteral } from './javascript-literal.mjs'
 import { withClientRegistration } from './client-registration.mjs'
 import { SUBSCRIPTION_CATALOG } from '../lib/subscription-catalog.js'
 import { sidebarLogoGeometry } from './sidebar-logo-geometry.mjs'
+import { modelClientSource, quotaSectionSource } from './model-client.mjs'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -36,6 +37,9 @@ await build({
   banner: { js: '// Generated from src/host-zod.js by scripts/build.mjs.\n/*!\n' + zodLicense + '\n*/' },
 })
 assert.ok(readFileSync(resolve(projectRoot, 'lib/host-zod.js')).length <= 262144, 'host Zod bundle exceeds DSH STORE bound')
+
+writeFileSync(resolve(projectRoot, 'lib/codex-reset-forecast.js'),
+  '// Generated from src/codex-reset-forecast.js by scripts/build.mjs.\n' + readFileSync(resolve(projectRoot, 'src/codex-reset-forecast.js'), 'utf8'))
 
 // Only routing metadata is needed before the first RPC. Keep wire types in
 // typert.host.js as the single source for validation and the public schema API.
@@ -177,20 +181,22 @@ for (const [phrase] of candidates) {
   // U+0180..U+07FF 都是 UTF-8 双字节，实际使用前验证它们未出现在字典中。
   if (phrases.length === tokenLast - tokenBase + 1) break
 }
-// Common adjacent characters left after word packing (including punctuation) can
+// Common pairs and triples left after word packing (including punctuation) can
 // share the same two-byte tokens. Store expanded phrases so the client still decodes once.
 const pairs = new Map()
 for (const packed of [packedMessageKeys, ...packedMessages.map(row => row[1])]) {
   let previous = ''
   for (const char of packed) {
-    if (previous && previous !== separator && char !== separator) {
-      const pair = previous + char
+    if (char === separator) { previous = ''; continue }
+    const chars = [...previous, char]
+    for (let size = 2; size <= chars.length; size++) {
+      const pair = chars.slice(-size).join('')
       pairs.set(pair, (pairs.get(pair) ?? 0) + 1)
     }
-    previous = char
+    previous = chars.slice(-2).join('')
   }
 }
-for (const [pair] of [...pairs].filter(([, count]) => count >= 5).sort((a, b) => b[1] - a[1])) {
+for (const [pair] of [...pairs].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1])) {
   if (phrases.length >= tokenLast - tokenBase + 1) break
   const saving = phraseBytes(pair) - TOKEN_BYTES
   if (saving <= 0) continue
@@ -292,14 +298,20 @@ writeFileSync(resolve(projectRoot, 'lib/client.js'), '// Generated from src/clie
 
 // DSH 0.2.0-rc.2 package-local chunks use the host's require.async contract.
 // Each on-demand screen has readable source and a bounded runtime asset.
-for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'commandcode', 'openrouter', 'community', 'pricing', 'display', 'codex', 'peak', 'session-list', 'sidebar-order', 'plan-settings', 'plan-accounts', 'notices', 'local-savings', 'sidebar-icons', 'agy-quota', 'trae-quota', 'subscriptions-quota', 'supergrok-auth', 'footer-chip']) {
+for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'commandcode', 'openrouter', 'community', 'pricing', 'display', 'codex', 'peak', 'session-list', 'sidebar-order', 'plan-settings', 'plan-accounts', 'quota-models', 'notices', 'local-savings', 'sidebar-icons', 'agy-quota', 'trae-quota', 'subscriptions-quota', 'supergrok-auth', 'footer-chip']) {
   const input = chunk === 'plan-accounts' ? 'src/plan-settings/index.js'
     : chunk === 'plan-settings' ? 'src/plan-settings/legacy.js' : `src/${chunk}/index.js`
-  let source = readFileSync(resolve(projectRoot, input), 'utf8')
+  let source = chunk === 'quota-models' ? modelClientSource() : readFileSync(resolve(projectRoot, input), 'utf8')
   if (['peak', 'display', 'pricing'].includes(chunk)) source = source.replace('factory: (require, defineStyles) => {', 'factory: (require, defineStyles) => {\n' + readFileSync(resolve(projectRoot, 'lib/peak-timezone.js'), 'utf8').replace(/^export /gm, '') + (chunk === 'peak' ? '' : readFileSync(resolve(projectRoot, 'src/peak/timezone-control.js'), 'utf8')))
   if (chunk === 'trae-quota') source = source.replace('/* TRAE_QUOTA_SOURCE */', () => readFileSync(resolve(projectRoot, 'lib/trae-quota.js'), 'utf8').replace(/^export /gm, ''))
   if (chunk === 'agy-quota') source = source.replace('/* AGY_POOL_SOURCE */', () => readFileSync(resolve(projectRoot, 'lib/agy-link-pool.js'), 'utf8').replace(/^export /gm, ''))
   if (chunk === 'subscriptions-quota' || chunk === 'codex') source = source.replace('/* SUBSCRIPTIONS_QUOTA_SOURCE */', () => readFileSync(resolve(projectRoot, 'lib/subscriptions-quota.js'), 'utf8').replace(/^export /gm, ''))
+  if (chunk === 'codex') {
+    const code = name => readFileSync(resolve(projectRoot, 'src/codex/' + name + '.js'), 'utf8').replace(/^export /gm, '')
+    source = source.replace('/* RESET_ADVICE_SOURCE */', () => [code('advice'), code('reset-events'), code('alerts')].join('\n'))
+    const styles = await transform(readFileSync(resolve(projectRoot, 'src/codex/alerts.css'), 'utf8'), { loader: 'css', minify: true })
+    source = source.replace("'RESET_ALERT_STYLES'", () => javascriptLiteral(styles.code))
+  }
   if (chunk === 'pricing') source = source.replace('/* PEAK_PANEL_SOURCE */', readFileSync(resolve(projectRoot, 'src/pricing/peak-panel.js'), 'utf8'))
   if (chunk === 'plan-accounts') {
     const logo = readFileSync(resolve(projectRoot, 'src/plan-settings/modelgo.svg')).toString('base64')
@@ -307,7 +319,7 @@ for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'comm
     source = source.replace('/* SUBSCRIPTION_CATALOG_SOURCE */ {}', () => javascriptLiteral(SUBSCRIPTION_CATALOG))
     const headerFilter = readFileSync(resolve(projectRoot, 'lib/secret-headers.js'), 'utf8').replace('export function', 'function')
     source = source.replace('/* SECRET_HEADER_FILTER */', () => headerFilter)
-    source = source.replace('/* QUOTA_SECTION_SOURCE */', () => readFileSync(resolve(projectRoot, 'src/plan-settings/quota-section.js'), 'utf8'))
+    source = source.replace('/* QUOTA_SECTION_SOURCE */', quotaSectionSource)
     source = source.replace('/* CUSTOM_BALANCE_EDITOR_SOURCE */', readFileSync(resolve(projectRoot, 'src/plan-settings/custom-balance.js'), 'utf8'))
     source = source.replace('/* BALANCE_LOGIN_SITES_SOURCE */', () => readFileSync(resolve(projectRoot, 'lib/balance-login-sites.js'), 'utf8').replace(/^export /gm, ''))
   }
@@ -343,3 +355,4 @@ for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'comm
   writeFileSync(resolve(projectRoot, `lib/client.${chunk}.js`), code)
   console.log(`✓ lib/client.${chunk}.js ${Buffer.byteLength(code)} bytes (loaded on demand)`)
 }
+await import('./build-model-connect.mjs')

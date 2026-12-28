@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Han-1413141/dsh-cost-meter/releases/latest"><img src="https://img.shields.io/badge/version-1.9.125-4176E6?style=flat-square" alt="version"></a>
+  <a href="https://github.com/Han-1413141/dsh-cost-meter/releases/latest"><img src="https://img.shields.io/badge/version-1.9.134-4176E6?style=flat-square" alt="version"></a>
   <a href="https://www.npmjs.com/package/dsh-cost-meter"><img src="https://img.shields.io/npm/dm/dsh-cost-meter?label=downloads&style=flat-square&color=4176E6" alt="npm monthly downloads"></a>
   <a href="https://github.com/Han-1413141/dsh-cost-meter/stargazers"><img src="https://img.shields.io/github/stars/Han-1413141/dsh-cost-meter?label=stars&style=flat-square&color=D9A400" alt="GitHub stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT license"></a>
@@ -77,9 +77,9 @@ Thanks to [@chanyuenpang](https://github.com/chanyuenpang) for proposing and imp
 
 If the enabled plugin shows “Not running” with a version warning, [update the affected profile](docs/install.en.md#repair-an-incompatible-installation). Desktop and Web have separate installations.
 
-The plugin requires **Node.js ≥ 20** and pnpm available to DSH. The plugin sets no DSH version restrictions. The tested 0.3 builds (0.3.0-alpha.1, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4 and 0.3.0-rc.5) require Node.js `^24.22.3 || >=26.13.1`. DSH 0.4.0-alpha.1 passed [compatibility tests against upstream source](docs/host-compatibility.md).
+The plugin requires **Node.js ≥ 20** and pnpm available to DSH. The plugin sets no DSH version restrictions. The tested 0.3 builds (0.3.0-alpha.1, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4 and 0.3.0-rc.5) require Node.js `^24.22.3 || >=26.13.1`. DSH 0.4.0-alpha.2 and 0.4.0-rc.1 have the same Node.js requirement. See the [DSH 0.4 compatibility notes](docs/host-compatibility.md).
 
-Search for `Kimi K3.2Flash` under **Pricing → Price tables** to see USD and CNY rates. See the [December model coverage and pricing notes](docs/provider-pricing-2026-12.md) for sources and billing units.
+Search for `Kimi K3.2Flash` under **Pricing → Price tables** to see USD and CNY rates. Search for TokenRiver to review retail rates or select a negotiated discount. See the [December model coverage and pricing notes](docs/provider-pricing-2026-12.md) for sources and billing units.
 
 ```sh
 dsh plugin --profile web add dsh-cost-meter
@@ -93,20 +93,24 @@ Restart `dsh web` after installation or updates. **Desktop** uses its bundled CL
 The PowerShell installer resolves the current stable npm release and defaults to the `web` profile. Use it if installing by name selects an older version:
 
 ```powershell
-irm https://raw.githubusercontent.com/Han-1413141/dsh-cost-meter/v1.9.125/install.ps1 | iex
+irm https://raw.githubusercontent.com/Han-1413141/dsh-cost-meter/v1.9.134/install.ps1 | iex
 ```
 
 Install a pinned Git tag:
 
 ```sh
-dsh plugin --profile web add github:Han-1413141/dsh-cost-meter#v1.9.125
+dsh plugin --profile web add github:Han-1413141/dsh-cost-meter#v1.9.134
 ```
 
 See [installation and updates](docs/install.en.md) for uninstalling or installing without Git.
 
 </details>
 
-Current release **v1.9.125**: [release notes](docs/release-notes/v1.9.125.md) · [troubleshooting](docs/install-troubleshooting.md)
+Current release **v1.9.134**: [release notes](docs/release-notes/v1.9.134.md) · [troubleshooting](docs/install-troubleshooting.md)
+
+Expand **All time** to see the cost of failed calls and successful retries. Both are included in the total. Failures without usage receipts show a count only. [Check older ledgers](docs/billing-statistics.md#failed-requests-and-retries)
+
+After you enable Codex quota in **Settings → Cost → Display → Sidebar or Composer → Codex quota**, global reset and grant alerts are on by default. You can turn them off there or in the popup settings. Hover over your quota for credit advice. [Alerts and third-party requests](docs/features.en.md#codex-reset-alerts-and-credit-advice)
 
 [OpenCode Go setup](docs/opencode-go-credentials.md) · [CommandCode provider and accounts](docs/commandcode-provider.md)
 
@@ -114,9 +118,14 @@ Under **Settings → Cost → Quotas**, enable **OpenKodo** and enter its API ke
 
 Enable **Ollama Cloud** under **Settings → Cost → Quotas** and enter your API key or set OLLAMA_API_KEY in the host environment. Current plans show monthly credits and purchased balances. Legacy plans show session and weekly limits. Select **Hide** on any channel card to move it into **Hidden quotas** at the bottom of the page. Restore it there at any time. Queries and sidebar placement keep their existing settings. [Ollama balance API](https://docs.ollama.com/api/balance)
 
-Add and enable a Magpie gateway on the same page to view quota windows and balances by provider and account.
+Enable SCNet under Quota and choose **Sign in to SCNet to check usage**. Sign in on the website in the dedicated window to see credits used and the limit across devices. No other DSH plugin is required. [Sign-in and fallback options](docs/scnet-official-snapshot.md#english)
+
+The Magpie gateway can group credits by provider across accounts and show only the total remaining credits.
 
 ## Feature overview
+
+- **[Add a quota provider](docs/custom-balance-sources.en.md)** — Use the switch on a card for quota checks or click **Add quota provider** to add a balance endpoint. Enter the quota key and the plugin will look for common balance fields.
+- **[Quick model setup](docs/quota-models.md)** — Click **Add models** on a provider card or at the top right. Paste an API key to fetch the provider’s model list. Press Enter to save the key in DSH and add the selected models. You can also enter model IDs manually or use the standalone [dsh-model-connect](https://www.npmjs.com/package/dsh-model-connect) plugin.
 
 - **Conversation and call costs**: Cost entries in the composer, header and each turn. Inspect rates, tokens, recorded inputs and tool results, including parent/subagent cost attribution.
 - **Statistics and exports**: Filter by date, provider and model; inspect trends, rankings, cache hit rates and token heatmaps. Export one or all retained conversations, and view local-model API-equivalent costs separately.

@@ -49,7 +49,7 @@
     function parseUsageFields(v, path) {
       needObject(v, path)
       const out = {
-        ...parseFrozenMoney(v),
+        ...parseFrozenMoney(v), ...parseAttempts(v.attempts),
         reasoning: v.reasoning === undefined ? 0 : needNum(v.reasoning, path + '.reasoning'),
         apiCost: v.apiCost === undefined ? undefined : needNum(v.apiCost, path + '.apiCost'),
         byModel: aggregateModelMap(v.byModel, path + '.byModel'),
@@ -169,7 +169,7 @@
         sessionCostUnit: v.sessionCostUnit === 'credits' ? 'credits' : 'money',
         sessionMoneyPrecision: v.sessionMoneyPrecision === 'two' ? 'two' : 'configured',
         qwenQuotaUnit: oneOf(v.qwenQuotaUnit, ['percent', 'credits', 'both'], 'both'),
-        ...mapFields(v, ['hideSessionCostHeader', 'hideSessionCostDock', 'hideTurnCost', 'followSkinTransparency', 'sidebarTodayBalanceInline', 'sessionListCosts', 'hideBudget', 'sessionCostCompact', 'contextCostsEnabled', 'contextCostsPromptSeen', 'showTotalWithPlan', 'sidebarSimple', 'sidebarMagpieOverview', 'codexQuotaEnabled', 'codexCompatPromptDismissed', 'includeSubagentCost', 'peakEnabled', 'peakAlertWebNotify'], value => value === true),
+        ...mapFields(v, ['hideSessionCostHeader', 'hideSessionCostDock', 'hideTurnCost', 'followSkinTransparency', 'sidebarTodayBalanceInline', 'sessionListCosts', 'hideBudget', 'sessionCostCompact', 'contextCostsEnabled', 'contextCostsPromptSeen', 'showTotalWithPlan', 'sidebarSimple', 'sidebarMagpieOverview', 'codexQuotaEnabled', 'codexResetForecast', 'codexResetExpiryAlerts', 'codexCompatPromptDismissed', 'includeSubagentCost', 'peakEnabled', 'peakAlertWebNotify'], value => value === true),
         sidebarFocusProvider: v.sidebarFocusProvider !== false,
         sidebarTodayMetric: ['tokens', 'both'].includes(v.sidebarTodayMetric) ? v.sidebarTodayMetric : 'cost',
         sidebarTextOnly: v.sidebarTextOnly === true,
@@ -177,6 +177,7 @@
         ...(Object.hasOwn(v, 'sidebarOrder') ? { sidebarOrder: Array.isArray(v.sidebarOrder) ? v.sidebarOrder : [] } : {}),
         statisticsBasis: v.statisticsBasis,
         sidebarModels: Object.fromEntries(Object.entries(MODEL_SIDEBAR_DEFAULTS).map(([k, v0]) => [k, v.sidebarModels?.[k] ?? v0])),
+        codexResetAlerts: v.codexResetAlerts !== false,
         codexQuotaSidebar: v.codexQuotaSidebar !== false,
         codexQuotaStrip: v.codexQuotaStrip !== false,
         codexQuotaSource: ['connect', 'subscription', 'chatgpt', 'pi-ai', 'chatgpt-sub', 'subscriptions'].includes(v.codexQuotaSource) ? v.codexQuotaSource : 'auto',
@@ -236,7 +237,7 @@
               const e = v.codingPlans[id]
               if (e === null || typeof e !== 'object' || Array.isArray(e)) continue
               out[id] = {
-                enabled: e.enabled === true, localAccounts: e.localAccounts, showAccountQuotas: e.showAccountQuotas,
+                enabled: e.enabled === true, localAccounts: e.localAccounts, showAccountQuotas: e.showAccountQuotas, useScnetPlan: e.useScnetPlan,
                 display: e.display === 'sidebar' || e.display === 'both' || e.display === 'off' ? e.display : 'settings',
                 ...(typeof e.sidebarAfterSuccess === 'boolean' ? { sidebarAfterSuccess: e.sidebarAfterSuccess } : {}),
                 ...(e.settingsHidden === true ? { settingsHidden: true } : {}),
@@ -253,6 +254,7 @@
                 ...(id === 'modelgo' ? { tenantId: typeof e.tenantId === 'string' ? e.tenantId : '' } : {}),
                 ...(id === 'qwen' ? { quotaSource: ['cli', 'bailian', 'aliyun-ak'].includes(e.quotaSource) ? e.quotaSource : 'local' } : {}),
                 // SCNet / 千问本地计量字段(issue #26/#78):其余厂商无此键,缺省剔除。
+                ...(id === 'scnet' && typeof e.localProvider === 'string' && e.localProvider ? { localProvider: e.localProvider } : {}),
                 ...(typeof e.planCredits === 'number' && Number.isFinite(e.planCredits) && e.planCredits > 0 ? { planCredits: e.planCredits } : {}),
                 ...(typeof e.planStart === 'string' ? { planStart: e.planStart } : {}),
                 ...(e.rates !== null && typeof e.rates === 'object' && !Array.isArray(e.rates) ? { rates: e.rates } : {}),
@@ -327,7 +329,11 @@
             allowedHosts: Array.isArray(x.allowedHosts) ? x.allowedHosts.filter(h => typeof h === 'string').slice(0, 16) : [],
             allowInsecureHttp: x.allowInsecureHttp === true,
             antigravityOnlyGemini: x.antigravityOnlyGemini === true,
-            ...(x.type === 'magpie' ? { countDisplay: x.countDisplay ?? 'auto', accountOrder: x.accountOrder ?? [], windowOrder: x.windowOrder ?? [], hiddenWindows: x.hiddenWindows ?? [], hiddenAccountIds: x.hiddenAccountIds ?? [], mergeWorkBuddyAccounts: x.mergeWorkBuddyAccounts === true } : {}),
+            ...(x.type === 'magpie' ? {
+              countDisplay: x.countDisplay ?? 'auto',
+              ...mapFields(x, ['accountOrder', 'windowOrder', 'hiddenWindows', 'hiddenAccountIds'], ids => Array.isArray(ids) ? ids : []),
+              ...mapFields(x, ['mergeWorkBuddyAccounts', 'mergeProviderAccounts'], value => value === true),
+            } : {}),
             keyVar: typeof x.keyVar === 'string' ? x.keyVar : '',
           })) : []
           return { sources }
@@ -440,7 +446,7 @@
     // 侧边栏卡片(02)与设置页面板(03)共用,故定义在首个使用方之前。
     const GATEWAY_SOURCE_TYPES = ['agy-link', 'antigravity-acp', 'subscriptions', 'antigravity-manager', 'magpie', 'supergrok']
     const GATEWAY_PROVIDERS = ['antigravity', 'claude', 'codex', 'kimi', 'xai', 'workbuddy']
-    const GATEWAY_PROVIDER_LABELS = { __proto__: null, antigravity: 'Antigravity', claude: 'Claude', codex: 'Codex', kimi: 'Kimi', xai: 'xAI', workbuddy: 'WorkBuddy' }
+    const GATEWAY_PROVIDER_LABELS = { __proto__: null, antigravity: 'Antigravity', claude: 'Claude', codex: 'Codex', kimi: 'Kimi', xai: 'xAI', trae: 'Trae', workbuddy: 'WorkBuddy' }
     function parseGatewayQuota(v, path) {
       needObject(v, path)
       const s0 = (s, d = '') => (typeof s === 'string' ? s : d)
@@ -685,6 +691,10 @@
         {
           method: 'refreshGoQuota',
           },
+        // Forecast reads originate in the optional Codex chunk. A missing or
+        // older decoder must fail closed without affecting account quota RPCs.
+        { method: 'getCodexResetForecast', result: strictCodec('CodexResetForecast',
+          codecOf(v => codexTools?.decodeForecast?.(v) ?? null)) },
         ...['getPiAiCodexQuota', 'getChatgptSubQuota'].map(method => ({
           method,
           result: strictCodec('PiAiCodexQuota', codecOf(v => {
@@ -710,6 +720,11 @@
           method: 'refreshCodingPlan',
           parameters: [rpcParam('provider', 'CodingPlanProvider', providerCodec)],
           },
+        {
+          method: 'scnetConsole',
+          parameters: [rpcParam('action', 'ScnetConsoleAction', codecOf(v =>
+            ['login', 'status', 'cancel', 'disconnect'].includes(v) ? v : fail('action', 'SCNet')))],
+        },
         {
           method: 'loginCodingPlan',
           parameters: [rpcParam('provider', 'CodingPlanProvider', providerCodec)],
@@ -746,8 +761,8 @@
         ...['getTurnCost', 'getTurnCostDetails'].map(method => ({
           id: 'dsh-cost-meter#costMeter/' + method, service: 'costMeter', namespace: 'costMeter', method, invocation: { kind: 'direct' },
           parameters: [rpcParam('sessionId', 'SessionId', codecOf(v => needStr(v, 'sessionId'))), ...['startSeq', 'endSeq'].map(name => rpcParam(name, 'TurnSeq', codecOf(v => { if (!Number.isSafeInteger(v) || v < 0) fail(name, 'nonnegative integer'); return v }))), { ...rpcParam('displayCurrency', 'DisplayCurrency', codecOf(v => { if (v !== undefined && !/^[A-Z]{3}$/.test(v)) fail('displayCurrency', 'currency'); return v })), acceptsUndefined: true }],
-          result: strictCodec('TurnCost', codecOf(v => ({ ...parseFrozenMoney(v), ...(v.extras ? { extras: parseExtras(v.extras) } : {}), found: needBool(v.found, 'found'), ...(v.inherited === undefined ? {} : { inherited: needBool(v.inherited, 'inherited') }), cost: needNum(v.cost, 'cost'), apiCost: needNum(v.apiCost, 'apiCost'), rows: parseTurnRows(v.rows),
-            calls: (Array.isArray(v.calls) ? v.calls : fail('calls', 'array')).map(c => ({ kind: needStr(c.kind, 'kind'), provider: needStr(c.provider, 'provider'), model: needStr(c.model, 'model'), atMs: needNum(c.atMs, 'atMs'), cost: needNum(c.cost, 'cost'), apiCost: needNum(c.apiCost, 'apiCost'), plan: needBool(c.plan, 'plan'), priced: needBool(c.priced, 'priced'), longContext: needBool(c.longContext, 'longContext'), rows: parseTurnRows(c.rows), ...(c.metering ? { metering: parseMetering(c.metering) } : {}) })) }))),
+          result: strictCodec('TurnCost', codecOf(v => ({ ...parseFrozenMoney(v), ...parseAttempts(v.attempts), ...(v.extras ? { extras: parseExtras(v.extras) } : {}), found: needBool(v.found, 'found'), ...(v.inherited === undefined ? {} : { inherited: needBool(v.inherited, 'inherited') }), cost: needNum(v.cost, 'cost'), apiCost: needNum(v.apiCost, 'apiCost'), rows: parseTurnRows(v.rows),
+            calls: (Array.isArray(v.calls) ? v.calls : fail('calls', 'array')).map(c => ({ ...(c.failed === true ? { failed: true } : {}), ...(c.retry === true ? { retry: true } : {}), kind: needStr(c.kind, 'kind'), provider: needStr(c.provider, 'provider'), model: needStr(c.model, 'model'), atMs: needNum(c.atMs, 'atMs'), cost: needNum(c.cost, 'cost'), apiCost: needNum(c.apiCost, 'apiCost'), plan: needBool(c.plan, 'plan'), priced: needBool(c.priced, 'priced'), longContext: needBool(c.longContext, 'longContext'), rows: parseTurnRows(c.rows), ...(c.metering ? { metering: parseMetering(c.metering) } : {}) })) }))),
         })),
         {
           method: 'getTopSessions',
@@ -1182,6 +1197,9 @@
       }
       return null
     }
+    function unmatchedClientPrice() {
+      return { entry: null, priced: false, billingMode: 'flat', matched: false }
+    }
     function resolveClientPriceRaw(providerRaw, modelId, config) {
       const prices = config?.prices ?? {}
       const mode = config?.priceMatch === 'exact' ? 'exact' : 'auto'
@@ -1221,14 +1239,18 @@
           return { entry, priced: entry != null && entry.unpriced !== true, billingMode: priceBillingMode(entry), matched: true }
         }
       }
-      const canonical = targetProvider === 'ark' ? 'volcengine' : targetProvider === 'togetherai' ? 'together' : targetProvider === 'fireworks-ai' ? 'fireworks' : null
-      if (canonical && prices?.channelAliases !== false) return resolveClientPriceRaw(canonical, targetModel, { ...config, priceOverrides: {} })
+      const river = targetProvider === 'api.tokenriver.cn' && targetModel === 'deepseek-v4.1-flash-1214'
+      const preset = river && prices.providers?.tokenriver?.models?.[targetModel]
+      const canonical = river && (prices.tokenRiverAlias ?? (preset?.providerOnly === true
+        && preset.sourceUrl === 'https://github.com/Han-1413141/dsh-cost-meter/issues/746')) ? 'tokenriver'
+        : targetProvider === 'ark' ? 'volcengine' : targetProvider === 'togetherai' ? 'together' : targetProvider === 'fireworks-ai' ? 'fireworks' : null
+      if (canonical && prices.channelAliases !== false) return resolveClientPriceRaw(canonical, targetModel, { ...config, priceOverrides: {} })
       if (/(?:^|[-_])free(?:$|[-_])/.test(targetProvider)
-        && !['our-free-model', 'our-free-model-region'].includes(targetProvider)) return { entry: null, priced: false, billingMode: 'flat', matched: false }
+        && !['our-free-model', 'our-free-model-region'].includes(targetProvider)) return unmatchedClientPrice()
       if (targetProvider !== 'opencode-go' && PLAN_PROVIDER_ALIASES_LOCAL.go.includes(targetProvider)) {
         const go = resolveClientPriceRaw('opencode-go', targetModel, { ...config, priceOverrides: {} })
         return targetProvider === 'opencode' && go.entry?.providerOnly
-          ? { entry: null, billingMode: 'flat', priced: false, matched: false } : go
+          ? unmatchedClientPrice() : go
       }
       if (OPENDESIGN_PROVIDER_IDS.includes(targetProvider) && targetProvider !== 'opendesign') {
         return resolveClientPriceRaw('opendesign', targetModel, { ...config, priceOverrides: {} })
@@ -1250,10 +1272,10 @@
           ? { entry: null, priced: false, billingMode: 'flat', matched: true }
           : { entry: models[match.id], priced: true, billingMode: 'deepseek-peak', matched: true }
       }
-      if (SCOPED_PRICE_PROVIDERS.has(targetProvider)) return { entry: null, priced: false, billingMode: 'flat', matched: false }
+      if (SCOPED_PRICE_PROVIDERS.has(targetProvider)) return unmatchedClientPrice()
       const deepseekCompatible = mode === 'auto' && !override
         && /^deepseek/i.test(modelNameText(targetModel).replace(/^deepseek(?:-ai)?[/:]\s*/, ''))
-      if (!directDeepSeek && Object.hasOwn(MODEL_VENDOR_PREFIXES, targetProvider) && !deepseekCompatible) return { entry: null, priced: false, billingMode: 'flat', matched: false }
+      if (!directDeepSeek && Object.hasOwn(MODEL_VENDOR_PREFIXES, targetProvider) && !deepseekCompatible) return unmatchedClientPrice()
       // 跨厂商兑底(与 pricing.js 同口径):provider 未在价格表登记时按模型名全库查找。
       if (mode === 'auto') {
         let bestEntry = null
@@ -1279,14 +1301,14 @@
             bestMode = prov === 'deepseek' ? 'deepseek-peak' : priceBillingMode(entry)
           } else if (score === bestLen) ambiguous = true
         }
-        if (ambiguous) return { entry: null, priced: false, billingMode: 'flat', matched: false }
+        if (ambiguous) return unmatchedClientPrice()
         if (bestEntry !== null) return { entry: bestEntry, priced: bestEntry.unpriced !== true, billingMode: bestMode, matched: true }
       }
       // issue #56 镜像:v1.5.42 及之前设置页下拉框把 DeepSeek 目标存成裸名,被按
       // 「同渠道换名」解析后查无此价。此处对「裸值覆盖 + 非 DeepSeek 渠道解析失败」
       // 回退 DeepSeek 主表再查一次(仅显式条目/归一化匹配,不吃默认兜底价),
       // 与宿主计费口径保持一致,存量裸名配置自愈且不进未命中列表。
-      return { entry: null, priced: false, billingMode: 'flat', matched: false }
+      return unmatchedClientPrice()
     }
     // Magpie keeps upstream/account prefixes in model IDs. Explicit assignments and full catalog IDs win.
     function magpiePriceTarget(provider, modelId, prices, mode, overrides) {
@@ -1406,9 +1428,9 @@
       codex: ['codex', 'openai-codex', 'dsh-openai-codex', 'codex-chatgpt'],
       // 以下别名来自 ChatGPT 订阅渠道的订阅线路(与 lib/plan-billing.js PLAN_PROVIDER_ALIASES 同步)。
       anthropic: ['anthropic', 'claude-subscription'],
-      zai: ['zai', 'glm-coding-plan'],
-      minimax: ['minimax', 'minimax-code', 'minimax-m-plan', 'minimax-mplan', 'minimax-token-plan'],
-      kimi: ['kimi', 'kimi-code', 'kimi-coding', 'kimi-coding-plan'],
+      zai: ['zai', 'zai-coding-cn', 'glm-coding-plan'],
+      minimax: ['minimax', 'minimax-cn', 'minimax-code', 'minimax-m-plan', 'minimax-mplan', 'minimax-token-plan'],
+      kimi: ['kimi', 'kimi-code', 'kimi-coding', 'kimi-coding-plan', 'kimi-coding-global'],
       commandcode: ['commandcode', 'command-code'],
       clinepass: ['clinepass', 'cline-pass'],
       workbuddy: ['workbuddy', 'workbuddy-subscription', 'workbuddy-ai', 'workbuddy-global', 'xdpool', 'xdpool-global'],
@@ -1422,7 +1444,7 @@
       tokenplus: ['tokenplus', 'tokenplus.cn'],
       'baidu-coding': ['baidu-coding-plan', 'qianfan-coding-plan', 'baidu-token-plan', 'qianfan-token-plan', 'baidu-tokenplan', 'qianfan-tokenplan'],
 
-      qwen: ['qwen', 'qwen-tokenplan', 'qianwen-tokenplan', 'qwen-token-plan', 'qianwen-token-plan', 'qwen-token-plan-cn'],
+      qwen: ['qwen', 'qwen-tokenplan', 'qianwen-tokenplan', 'qwen-token-plan', 'qianwen-token-plan', 'qwen-token-plan-cn', 'bailian-token-plan'],
       scnet: ['scnet', 'scnet-tokenplan', 'scnet-token-plan'],
       mimo: ['mimo', 'xiaomimimo', 'mimo-token-plan', 'xiaomi-token-plan', 'xiaomi-token-plan-cn', 'xiaomi-token-plan-sgp', 'xiaomi-token-plan-ams'],
       factory: ['factory', 'droid', 'factory-a', 'factory-g', 'factory-o'],
@@ -1496,10 +1518,12 @@
       }
       return null
     }
+    function modelRouteBase(id) { return id.replace(/(?:-cm-[a-f0-9]{16})?(?:-cm-quick)?$/i, '') }
     function planProviderIdOfLocal(provider, config, modelId) {
-      const name = String(provider ?? '').trim().toLowerCase().replace(/^llm-/, '')
+      let name = String(provider ?? '').trim().toLowerCase().replace(/^llm-/, '')
       const assigned = config?.planBilling?.modelPlans?.[provider + ':' + modelId] ?? config?.planBilling?.modelPlans?.[name + ':' + modelId]
       if (PLAN_PROVIDER_IDS_LOCAL.includes(assigned)) return assigned
+      name = modelRouteBase(name)
       if (name.length === 0) return null
       for (const [id, aliases] of Object.entries(PLAN_PROVIDER_ALIASES_LOCAL)) {
         if (aliases.includes(name)) return id
@@ -1514,13 +1538,22 @@
     // 当前会话所选模型所属的套餐(issue #661):沿用计费归属的判定(modelPlans 手工指定 → 渠道别名/名称)。
     // 入参是会话的 modelSelection 投影,取 next、退回 lastUsed(与宿主提交消息时的取法一致);
     // 尚未选定模型时返回 undefined(调用方不筛选),模型不属于任何套餐时返回 null(调用方隐藏全部套餐 chip)。
-    function sessionPlanIdOf(selection, config) {
+    function sessionPlanIdOf(selection, config, state) {
       const picked = selection?.next ?? selection?.lastUsed
-      if (typeof picked?.provider !== 'string' || !picked.provider.trim()) return undefined
+      const provider = picked?.provider
+      if (typeof provider !== 'string' || !provider.trim()) return undefined
       const model = typeof picked.model === 'string' ? picked.model : ''
-      const plan = planProviderIdOfLocal(picked.provider, config, model)
-      const classes = config?.planBilling?.models
-      const override = classes?.[picked.provider + ':' + model] ?? (plan && classes?.[plan + ':' + model])
+      const plan = planProviderIdOfLocal(provider, config, model)
+      const scnet = config?.codingPlans?.scnet
+      const routes = state?.codingPlans?.scnet?.scnetRoutes
+      const id = provider.replace(/^llm-/, '')
+      const matches = list => list?.includes(provider) || list?.includes(id)
+      if (matches(routes?.payg)) return null
+      const bound = !plan && (matches(routes?.plans) || matches([scnet?.localProvider])
+        || scnet?.localAccounts?.some(a => a.enabled && matches([a.provider]))
+        || !matches(routes?.unknown) && /^scnet[-_]tp$/i.test(id))
+      const override = explicitBillingClassLocal(provider, model, config, plan, bound || plan === 'scnet' ? id : null)
+      if (bound) return (override ?? config?.planBilling?.providers?.scnet) === 'api' ? null : 'scnet'
       return override === 'api' ? null : plan
     }
     // 跟随当前会话时只保留当前套餐的 chip;预算 chip 不属于任何套餐,始终保留。
@@ -1558,31 +1591,34 @@
       }
       return false
     }
+    function explicitBillingClassLocal(provider, modelId, config, planId, route) {
+      const billing = config?.planBilling
+      const ids = [provider, route, planId]
+      for (const id of ids) {
+        if (id == null) continue
+        const value = billing?.models?.[id + ':' + modelId]
+        if (value === 'plan' || value === 'api') return value
+      }
+      for (const id of ids) {
+        if (id == null) continue
+        const value = billing?.providers?.[id]
+        if (value === 'plan' || value === 'api') return value
+      }
+      return null
+    }
     function billingClassOfLocal(provider, modelId, config) {
       if (provider === 'deepseek-official' && /^deepseek-(web-(search|fetch)|(search|fetch)-api|search-server)$/.test(modelId)) return 'api'
       let planId = planProviderIdOfLocal(provider, config, modelId)
       if (planId === null && isRoutedThirdPartyCallLocal(provider, modelId, config)) planId = 'go'
-      const models = config?.planBilling?.models
-      if (models !== null && typeof models === 'object') {
-        const direct = models[provider + ':' + modelId]
-        if (direct === 'plan' || direct === 'api') return direct
-        if (planId !== null) {
-          const canonical = models[planId + ':' + modelId]
-          if (canonical === 'plan' || canonical === 'api') return canonical
-        }
-      }
-      for (const id of [provider, planId]) {
-        if (id == null) continue
-        const configured = config?.planBilling?.providers?.[id]
-        if (configured === 'plan' || configured === 'api') return configured
-      }
+      const override = explicitBillingClassLocal(provider, modelId, config, planId)
+      if (override) return override
       if (planId === null) return 'api'
       const route = routedPlanProviderLocal(provider, modelId)
-      const subscriptionProvider = route?.id === planId ? route.provider : provider
-      if (planId === 'go' && /^(?:llm-)?(?:dsh-opencode-go|opencode-go(?:-plus)?)$/i.test(String(subscriptionProvider).trim())) return 'plan'
-      if (planId === 'trae' && /^(?:llm-)?(?:trae(?:-cn|-global|-enterprise)?|dsh-connect-trae)$/i.test(String(subscriptionProvider).trim())) return 'plan'
-      if (planId === 'kimi' && /^(?:llm-)?kimi-coding(?:-plan)?$/i.test(String(subscriptionProvider).trim())) return 'plan'
-      if (planId === 'minimax' && /^(?:llm-)?minimax-(?:m-?plan|token-plan)$/i.test(String(subscriptionProvider).trim())) return 'plan'
+      const subscriptionProvider = modelRouteBase(String(route?.id === planId ? route.provider : provider).trim())
+      if (planId === 'go' && /^(?:llm-)?(?:dsh-opencode-go|opencode-go(?:-plus)?)$/i.test(subscriptionProvider)) return 'plan'
+      if (planId === 'trae' && /^(?:llm-)?(?:trae(?:-cn|-global|-enterprise)?|dsh-connect-trae)$/i.test(subscriptionProvider)) return 'plan'
+      if (planId === 'kimi' && /^(?:llm-)?kimi-coding(?:-plan|-global)?$/i.test(subscriptionProvider)) return 'plan'
+      if (planId === 'minimax' && /^(?:llm-)?minimax-(?:m-?plan|token-plan)$/i.test(subscriptionProvider)) return 'plan'
       return enabledPlanSetOfLocal(config).has(planId) ? 'plan' : 'api'
     }
     /**
@@ -2857,36 +2893,36 @@
       }
     }
 
-    /** OpenCode Go 额度图框内容(不含外框),与预算图框同风格;主档位可配(默认 5h),其余档位在下方一行展示;详细信息按 goQuota.detail 开关。 */
-    function goBoxBody(state, config, t) {
+    /** 侧栏 Go 卡的重置倒计时取整到分/时/天；完整时间保留在悬停和展开详情中。 */
+    function formatGoResetApprox(resetsAt, t, now = Date.now()) {
+      const diff = typeof resetsAt === 'string' && resetsAt ? Date.parse(resetsAt) - now : NaN
+      if (!Number.isFinite(diff)) return ''
+      if (diff <= 0) return t('resetReached')
+      const m = Math.max(1, Math.round(diff / 60000))
+      return m < 60 ? t('goResetInMinutes', { m }) : m < 1410 ? t('goResetInHours', { h: Math.round(m / 60) }) : t('goResetInDays', { d: Math.max(1, Math.round(m / 1440)) })
+    }
+
+    /** OpenCode Go 图框内容：各窗口一行细进度条，主档位优先；近似重置时间，完整信息见悬停/详情。 */
+    function goBoxBody(state, config, t, now = Date.now()) {
       const goQuota = state.goQuota
       const mainKey = config?.goQuota?.main === 'weekly' || config?.goQuota?.main === 'monthly' ? config.goQuota.main : 'rolling'
       const mainWin = goQuota[mainKey]
       const pct = mainWin !== null && typeof mainWin?.percent === 'number' ? Math.max(0, Math.min(100, Number(mainWin.percent) || 0)) : 0
-      const pctOf = win => (win !== null && typeof win?.percent === 'number') ? Math.round(simpleBarByDirection(win.percent, barDirectionOf(config, 'go')).label) + '%' : '—'
-      const shortOf = k => k === 'rolling' ? t('goShortRolling') : k === 'weekly' ? t('goShortWeekly') : t('goShortMonthly')
-      const others = ['rolling', 'weekly', 'monthly'].filter(k => k !== mainKey)
-      const resets = mainWin !== null && typeof mainWin?.resetsAt === 'string' && mainWin.resetsAt.length > 0
-        ? t('goResetAt', { time: new Date(mainWin.resetsAt).toLocaleString() })
-        : ''
-      const detail = config?.goQuota?.detail !== false
       // 条形方向(issue #67):默认已用方向;剩余方向时填充与标签显示剩余%。
-      const barView = simpleBarByDirection(pct, barDirectionOf(config, 'go'))
+      const direction = barDirectionOf(config, 'go')
+      const detail = config?.sidebarSimple !== true && config?.goQuota?.detail !== false
+      const keys = ['rolling', 'weekly', 'monthly']
+      const shortOf = k => t(k === 'rolling' ? 'goShortRolling' : k === 'weekly' ? 'goShortWeekly' : 'goShortMonthly')
+      const reset = detail ? formatGoResetApprox(mainWin?.resetsAt, t, now) : ''
+      const bar = simpleBarByDirection(pct, direction)
       return {
-        level: pct >= 100 || [mainKey, ...others].some(k => goQuota[k]?.status === 'rate-limited') ? 'over' : pct >= 80 ? 'warn' : 'ok',
-        rail: barView.label === null ? '—' : Math.round(barView.label) + '%',
+        level: pct >= 100 || keys.some(k => goQuota[k]?.status === 'rate-limited') ? 'over' : pct >= 80 ? 'warn' : 'ok',
+        rail: bar.label === null ? '—' : Math.round(bar.label) + '%',
         body: el(Fragment, null,
           el('div', { className: 'cm-bbox-head' },
-            el('span', { className: 'cm-bbox-label' }, [t('goQuotaRowLabel'), goQuota.accountLabel, shortOf(mainKey)].filter(Boolean).join(' ')),
-            el('span', { className: 'cm-bbox-pct cm-num' }, barView.label === null ? '—' : Math.round(barView.label) + '%')),
-          el('div', { className: 'cm-bbox-bar' },
-            el('div', { className: 'cm-bbox-fill', style: { width: barView.width + '%' } })),
-          detail
-            ? el(Fragment, null,
-              el('div', { className: 'cm-bbox-line cm-num' },
-                others.map(k => shortOf(k) + ' ' + pctOf(goQuota[k])).join(' · ')),
-              resets ? el('div', { className: 'cm-bbox-line' }, resets) : null)
-            : null),
+            el('span', { className: 'cm-bbox-label' }, [t('goQuotaRowLabel'), goQuota.accountLabel].filter(Boolean).join(' ')),
+            reset ? el('span', { className: 'cm-bbox-line cm-num' }, reset) : null),
+          (detail ? [mainKey, ...keys.filter(k => k !== mainKey)] : [mainKey]).map(k => miniMaxRow(shortOf(k), goQuota[k], direction, t, false, false).row)),
       }
     }
 
@@ -2906,20 +2942,6 @@
         el('div', { className: 'cm-quota-detail', role: 'region', 'aria-label': t('goQuotaRowLabel') },
           el('div', { style: { whiteSpace: 'pre-line' } }, detail),
           refresh ? el('button', { type: 'button', className: 'cm-btn small', disabled: busy, onClick: refresh }, t(busy ? 'refreshing' : 'refresh')) : null))
-    }
-
-    function GoQuotaBox(props) {
-      const { state, wide } = props
-      const goQuota = state.goQuota
-      const t = makeT(resolveLocale(state.config))
-      if (!goQuota || goQuota.status !== 'ok') return null
-      const mainKey = state.config?.goQuota?.main === 'weekly' || state.config?.goQuota?.main === 'monthly' ? state.config.goQuota.main : 'rolling'
-      if (goQuota[mainKey] === null || typeof goQuota[mainKey]?.percent !== 'number') return null
-      const view = goBoxBody(state, state.config, t)
-      const detail = goQuotaDetail(goQuota, state.config, t)
-      return el(Tooltip, { portal: true, label: el('span', { style: { whiteSpace: 'pre-line' } }, detail), side: 'right', delayMs: 300 },
-        el(QuotaDetails, { detail, t, trigger: el('summary', { 'data-cm-display': 'go', className: 'cm-bbox' + (view.level === 'ok' ? '' : ' ' + view.level) + (wide ? '' : ' rail') },
-          wide ? view.body : el('div', { className: 'cm-bbox-rail cm-num' }, view.rail)) }))
     }
 
     /** MiniMax Token Plan 窗口的已用百分比(与其它厂商同口径:windows.percent 即已用)。 */
@@ -2978,15 +3000,15 @@
      * 「余量」填充,与通用卡片/额度横条的「已用」方向相反,同屏并列时引起误读
      * (issue #57);现统一为已用口径,告警阈值也与 CodingPlanBox 一致(≥80 warn / ≥100 over)。
      */
-    function quotaTrack(width, gauge) {
-      if (!gauge) return el('div', { className: 'cm-bbox-bar' }, el('div', { className: 'cm-bbox-fill', style: { width: width + '%' } }))
+    function quotaTrack(width, gauge, marker) {
+      if (!gauge) return el('div', { className: 'cm-bbox-bar' }, el('div', { className: 'cm-bbox-fill', style: { width: width + '%' } }), marker)
       const path = { d: 'M22 78 A40 40 0 1 1 78 78', pathLength: 100, fill: 'none', strokeWidth: 8, strokeLinecap: 'round' }
       return el('svg', { viewBox: '0 0 100 100', 'aria-hidden': true },
         el('path', { ...path, stroke: 'currentColor', opacity: .18 }),
         el('path', { ...path, stroke: 'currentColor', strokeDasharray: width + ' 100', opacity: width > 0 ? 1 : 0 }))
     }
 
-    function miniMaxRow(label, win, direction, t, explicit, gauge) {
+    function miniMaxRow(label, win, direction, t, explicit, gauge, marker) {
       const pct = planWindowUsedPct(win)
       const level = pct === null ? 'ok' : pct >= 100 ? 'over' : pct >= 80 ? 'warn' : 'ok'
       const barView = simpleBarByDirection(pct, direction)
@@ -2995,10 +3017,11 @@
         level,
         pct,
         text,
+        marker,
         label: barView.label,
         row: el('div', { key: label, className: 'cm-mm-row' + (level === 'ok' ? '' : ' ' + level) },
           el('span', { className: 'cm-bbox-label' }, label),
-          quotaTrack(barView.width, gauge),
+          quotaTrack(barView.width, gauge, marker),
           el('span', { className: 'cm-bbox-pct cm-num' }, text)),
       }
     }
@@ -3157,7 +3180,7 @@
       } else Object.assign(cache, emptyQuota, { source })
       const request = cache.request = {}
       cache.inFlight = Promise.resolve().then(async () => {
-        let windows, resetCredits, message = ''
+        let windows, resetCredits, provider, stale = false, message = ''
         for (const kind of source === 'auto' ? ['subscription', 'pi-ai', 'chatgpt-sub', 'chatgpt', 'connect', 'subscriptions'] : [source]) {
           if (cache.request !== request) return
           try {
@@ -3174,10 +3197,12 @@
               })
               if (result?.status === 'error') message = result.message
               if (result?.status === 'ok') candidate = result
-            } else if (kind === 'chatgpt') candidate.windows = await (await loadCodexQuota()).readChatgptQuota(force)
+            } else if (kind === 'chatgpt') candidate.windows = await (await loadCodexQuota()).readChatgptQuota(force, candidate)
             else if (kind === 'subscriptions') candidate.windows = await boundedCodexRead(async signal => (await loadCodexQuota()).readSubscriptionsCodexQuota(cache.rpc, force, { signal }))
             if (candidate.windows?.five || candidate.windows?.weekly) {
               windows = candidate.windows
+              provider = kind
+              stale = candidate.stale === true
               resetCredits = parseResetCredits(candidate.resetCredits)
               break
             }
@@ -3186,13 +3211,17 @@
         // A failed lazy load must not discard valid quota windows.
         if (windows && require.async && !codexTools) try { await boundedCodexRead(loadCodexQuota) } catch {}
         if (cache.request !== request) return
-        Object.assign(cache, { status: windows ? 'ok' : 'unavailable', windows: windows ?? {}, resetCredits,
+        Object.assign(cache, { status: windows ? 'ok' : 'unavailable', windows: windows ?? {}, resetCredits, provider, stale,
           message: windows ? '' : message, fetchedAt: Date.now(), inFlight: null })
         watchCodexQuota()
         notifyCodexQuota()
       })
       notifyCodexQuota()
       return cache.inFlight
+    }
+
+    function codexMonitor(config, api, snap) {
+      return codexTools?.monitor?.(config, api, snap, resolveLocale(config) === 'en', notifyCodexQuota)
     }
 
     function useCodexQuota(enabled, source = 'auto') {
@@ -3235,13 +3264,13 @@
       if (snap.status !== 'ok') return el('div', { ...card, title: unavailable },
         el('div', { className: 'cm-mm-title' }, wide === false ? 'Codex' : title),
         el('span', { className: 'cm-hint' }, wide === false ? '—' : snap.status === 'idle' || refresh.busy ? t('refreshing') : unavailable))
-      const info = codexTools?.creditInfo(snap, locale === 'en')
+      const info = codexTools?.creditInfo(snap, locale === 'en', Date.now(), !props.preview && config)
+      const f = !props.preview && codexTools?.forecastInfo?.(config, locale === 'en')
       const views = [['five', 'codexQuotaFive', '5h'], ['weekly', 'codexQuotaWeek', '7d']].flatMap(([key, label, short]) => {
         const win = snap.windows[key]
         if (!win) return []
-        const view = miniMaxRow(short, win, 'remaining', t, true)
-        const reset = info ? info.shortResets[key] : Number.isFinite(Date.parse(win.resetsAt))
-          ? new Date(win.resetsAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : ''
+        const view = miniMaxRow(short, win, 'remaining', t, true, false, wide !== false && f?.marker?.(key, win))
+        const reset = info ? info.shortResets[key] : Number.isFinite(Date.parse(win.resetsAt)) ? new Date(win.resetsAt).toLocaleString() : ''
         return [{ ...view, key, short, name: t(label), reset: reset && t('codexQuotaReset', { time: reset }), win }]
       })
       if (!views.length) return null
@@ -3252,21 +3281,16 @@
           const reset = time ? t('goResetAt', { time }) + ' (' + formatResetCountdown(v.win.resetsAt, t) + ')' : miniMaxResetText(v.win, t)
           return v.name + ' · ' + v.text + (reset ? ' · ' + reset : '')
         }),
-        info?.detail, snap.fetchedAt > 0 && t('goQuotaFetchedAt', { time: info?.fetched ?? new Date(snap.fetchedAt).toLocaleTimeString() }),
-        ...clickRefreshTipLines(t, refresh),
+        info?.advice, info?.detail, !snap.stale && snap.fetchedAt > 0 && t('goQuotaFetchedAt', { time: info?.fetched ?? new Date(snap.fetchedAt).toLocaleTimeString() }),
+        ...clickRefreshTipLines(t, refresh), f?.tip,
       ].filter(Boolean).join('\n')
-      const timeline = wide !== false && config.sidebarStyle === 'compact' && !config.sidebarSimple && props.api?.loadCodex
-      const standard = el(Fragment, null,
-        el('div', { className: 'cm-bbox-head cm-codex-head' },
-          el('div', { className: 'cm-mm-title' }, title),
-          el('div', { className: 'cm-codex-resets' }, ...views.filter(v => v.reset).map(v =>
-            el('span', { key: v.key, className: 'cm-mm-reset' }, (views.length > 1 ? v.short + ' · ' : '') + v.reset)))),
-        info?.badge,
-        ...views.map(v => v.row))
-      const body = timeline ? el(BillingStatistics, { ...props, load: timeline, view: 'timeline', views, resetCredits: snap.resetCredits, fallback: standard, quiet: true }) : standard
-      const rail = el(Fragment, null, ...views.map(v => el('div', { key: v.key, className: 'cm-bbox-rail cm-num cm-mm-row ' + v.level }, el('span', { className: 'cm-bbox-pct' }, v.text))))
-      return el(Tooltip, { portal: true, label: el('span', { style: { whiteSpace: 'pre-line' } }, detail), side: 'right', delayMs: 300 },
-        el('div', { ...hoverProps, ...card }, wide === false ? rail : body))
+      const body = codexTools?.renderCard?.(props, views, snap, info, title, BillingStatistics)
+        ?? el(Fragment, null, wide !== false && title, ...views.map(v => el('div', { key: v.key },
+          wide === false ? v.short + ' ' + v.text : el(Fragment, null, v.reset, v.row))))
+      const tip = el(Tooltip, { portal: true, label: el('span', { style: { whiteSpace: 'pre-line' } }, detail, f && '\n', f?.tooltip), side: 'right', delayMs: 300 },
+        el('div', { ...hoverProps, ...card }, body))
+      const monitor = !props.preview && codexMonitor(config, props.api, snap)
+      return monitor ? el(Fragment, null, tip, monitor) : tip
     }
 
     /** 通用 Coding Plan 侧边栏卡片(issue #31):每窗口一行进度条;文本窗口(余额等)整行文本。 */
@@ -3602,7 +3626,6 @@
     function QuotaStrip(props) {
       const costStore = props.useCost ? props.useCost(s => s) : undefined
       const cfg = costStore?.state?.config
-      useCodexQuota(cfg?.codexQuotaEnabled === true && cfg.codexQuotaStrip !== false && cfg.quotaStrip?.enabled === true, cfg?.codexQuotaSource)
       // Hook 先于一切条件返回(React 规则):横条会因 state 缺失/开关关闭随时提前 return null。
       const [busyKey, setBusyKey] = useState(null)
       const [errs, setErrs] = useState({})
@@ -3610,8 +3633,9 @@
       // 拿不到所选模型或宿主不支持该投影时为 undefined,此时不筛选,显示全部已启用的套餐。
       let sessionPlanId
       if (props.useProjection) {
-        try { sessionPlanId = sessionPlanIdOf(props.useProjection('modelSelection'), cfg) } catch { sessionPlanId = undefined }
+        try { sessionPlanId = sessionPlanIdOf(props.useProjection('modelSelection'), cfg, costStore?.state) } catch { sessionPlanId = undefined }
       }
+      useCodexQuota(cfg?.codexQuotaEnabled === true && cfg.codexQuotaStrip !== false && cfg.quotaStrip?.enabled === true, cfg?.codexQuotaSource)
       const state = costStore?.state
       const api = props.api
       if (!state) return null
@@ -3724,10 +3748,11 @@
           name: key === 'five' ? '5h' : key, pct: 100 - planWindowUsedPct(codex.windows[key]),
         }))
         const worst = Math.min(...segs.map(s => s.pct))
+        const en = resolveLocale(config) === 'en', forecast = codexTools?.forecastInfo?.(config, en)
         if (segs.length) chips.push({
-          key: 'codex', plan: 'codex', label: 'Codex',
+          forecast, key: 'codex', plan: 'codex', label: 'Codex',
           level: worst <= 0 ? 'over' : worst <= 20 ? 'warn' : 'ok',
-          tip: codexTools?.stripTip(codex, t, resolveLocale(config) === 'en') ?? t('codexQuotaTitle'),
+          tip: codexTools?.stripTip(codex, t, en, forecast, config) ?? t('codexQuotaTitle'),
           segs,
         })
       }
@@ -3751,6 +3776,7 @@
           .finally(() => setBusyKey(null))
       }
       return el('div', { className: 'cm-qstrip' },
+        shown.some(c => c.key === 'codex') && codexMonitor(config, api, codex),
         shown.map(c => {
           const busy = busyKey === c.key
           const err = errs[c.key]
@@ -3776,7 +3802,7 @@
           if (err) tipLines.push('⚠ ' + t('queryFailed') + ': ' + err)
           if (c.key === 'go') return el(QuotaDetails, { key: c.key, detail: [c.tip, err].filter(Boolean).join('\n'), t, busy, refresh: api ? () => doRefresh(c.key) : null,
             trigger: el('summary', { className: 'cm-qchip action' + (c.level === 'ok' ? '' : ' ' + c.level), 'aria-label': c.label }, kids) })
-          return el(Tooltip, { portal: true, key: c.key, label: c.key === 'codex' ? el('span', { style: { whiteSpace: 'pre-line' } }, tipLines.join('\n')) : tipLines.join('; '), side: 'bottom', delayMs: 400 },
+          return el(Tooltip, { portal: true, key: c.key, label: c.key === 'codex' ? el('span', { style: { whiteSpace: 'pre-line' } }, tipLines.join('\n'), c.forecast && '\n', c.forecast?.tooltip) : tipLines.join('; '), side: 'bottom', delayMs: 400 },
             el('span', {
               className: 'cm-qchip' + (api ? ' action' : '') + (c.level === 'ok' ? '' : ' ' + c.level),
               ...(api ? clickableRefreshProps(busy, () => doRefresh(c.key)) : {}),
@@ -3989,7 +4015,7 @@
 
     // 上游 v1.9.x:侧边栏图标/呈现层抽成按需分块(sidebarStyle: 'icons' 时懒加载)。
     const loadSidebarIcons = () => require.async('./client.sidebar-icons.js').then(module => module.mount({
-      makeT, resolveLocale, peakViewWithSource, usePeakClock, phaseLabelKeys, countdownText, codexQuotaSnapshot, creditSummary: (snap, en) => codexTools?.creditInfo(snap, en).summary,
+      makeT, resolveLocale, peakViewWithSource, usePeakClock, phaseLabelKeys, countdownText, codexQuotaSnapshot, codexMonitor, codexModule: () => codexTools,
       displayCostOf, formatMoneyUsd, formatBalanceMoney, isBalanceHidden, balancePrivacy, sidebarTodayValue, CODING_PLAN_ROWS,
     }))
 
@@ -4053,7 +4079,7 @@
       const botTarget = useBotFooterTarget()
       const mobile = useMobileSidebarLayout(props.matches)
       const costStore = props.useCost ? props.useCost(s => s) : undefined
-      useCodexQuota(costStore?.state?.config?.codexQuotaEnabled === true && costStore?.state?.config?.codexQuotaSidebar !== false, costStore?.state?.config?.codexQuotaSource)
+      const quotaConfig = costStore?.state?.config
       // 侧边栏页脚非会话作用域插槽:useProjection 在部分宿主/页面可能不可用或
       // 抛错(无活跃会话),try/catch 退化,联动刷新随之失效(60s 轮询兜底)。
       let projectionUsage
@@ -4070,6 +4096,7 @@
       const route = props.useSessions?.(list => list.projectionsBySession?.[id]?.values?.costUsage?.magpieRoute)
       const session = id && { id, ...model, route }
       const current = costStore?.state
+      useCodexQuota(quotaConfig?.codexQuotaEnabled === true && quotaConfig.codexQuotaSidebar !== false, quotaConfig?.codexQuotaSource)
       const state = current ? { ...current, config: peakConfigForState(current, sp) } : null
       if (!state) return null
       if (botTarget) {
@@ -4114,7 +4141,7 @@
       const showCustomBalanceBar = showCustomBalance && config.balance?.showProgressBar === true
       const goMainKey = config.goQuota?.main === 'weekly' || config.goQuota?.main === 'monthly' ? config.goQuota.main : 'rolling'
       // 侧栏已从当前会话读取模型。设置预览和没有模型的页面保留完整列表。
-      const planId = !preview && config.quotaStrip?.followSession ? sessionPlanIdOf({ next: session }, config) : undefined
+      const planId = !preview && config.quotaStrip?.followSession ? sessionPlanIdOf({ next: session }, config, state) : undefined
       const showPlan = id => planId === undefined || id === planId
       const goOk = showPlan('go') && (config.goQuota?.enabled === true)
         && (config.goQuota?.display === 'sidebar' || config.goQuota?.display === 'both')

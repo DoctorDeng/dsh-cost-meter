@@ -40,6 +40,11 @@ vm.runInNewContext(readFileSync(new URL('../lib/client.commandcode.js', import.m
   window: { __ModuleLoader__: { load: module => { commandCodeFactory = module.factory } } },
 })
 contribution.descriptors.push(...commandCodeFactory(() => ({})).CONTRIBUTION.descriptors)
+let modelFactory
+vm.runInNewContext(readFileSync(new URL('../lib/client.quota-models.js', import.meta.url), 'utf8'), {
+  window: { __ModuleLoader__: { load: module => { modelFactory = module.factory } } },
+})
+contribution.descriptors.push(...modelFactory(() => ({})).CONTRIBUTION.descriptors)
 let superGrokFactory
 vm.runInNewContext(readFileSync(new URL('../lib/client.supergrok-auth.js', import.meta.url), 'utf8'), {
   window: { __ModuleLoader__: { load: value => { superGrokFactory = value.factory } } },
@@ -63,6 +68,9 @@ for (const [face, descriptors] of [['host', TYPERT.invocations], ['client', cont
       assert.equal(typeof codec.create().parse, 'function')
     }
   }
+  const scnetAction = descriptors.find(item => item.method === 'scnetConsole').parameters[0].codec.create()
+  for (const action of ['status', 'login', 'cancel', 'disconnect']) assert.equal(scnetAction.parse(action), action)
+  for (const unknown of ['refresh', {}, 'https://example.invalid/', undefined]) assert.throws(() => scnetAction.parse(unknown))
   const index = descriptors.find(item => item.method === 'refreshCustomBalance').parameters[0]
   assert.equal(index.acceptsUndefined, true)
   assert.equal(index.codec.create().parse(0), 0)

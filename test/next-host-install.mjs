@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { assertHostHttp } from './host-http.mjs'
+import { assertHostHttp, checkWebStartup } from './host-http.mjs'
 
 assert.ok(process.env.DSH_TEST_NODE_MODULES, 'set DSH_TEST_NODE_MODULES to the pinned next host')
 assert.ok(process.argv[2], 'pass the npm pack tarball path')
@@ -39,7 +39,22 @@ try {
   assert.ok(profile.dsh.profile.bundles.includes(pkg.name), 'normal add registers the bundle without a version exemption')
   assert.match(run(['--profile', 'web', '--dump-config']), /name: dsh-cost-meter/)
   const patch = join(work, 'probe.patch.yml')
-  writeFileSync(patch, `- insert:\n    - id: cost-meter-compatibility-probe\n      name: ${JSON.stringify(pathToFileURL(join(repo, 'test/fixtures/host-compatibility-probe/index.mjs')).href)}\n`)
+  // Exercise a real standalone provider on the pinned host that reproduced the
+  // cold-start race. The other host jobs cover the legacy alias independently.
+  const customRoute = hostVersion === '0.3.0-rc.2'
+  if (customRoute) env.CM_SCNET_DEMO_ROUTE = 'sk-tp-' + 'mock-offline'
+  else delete env.CM_SCNET_DEMO_ROUTE
+  const route = customRoute ? `
+    - id: cm-demo-route
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: campus-route
+        api: openai-completions
+        baseURL: 'https://api.scnet.cn/api/llm/v1'
+        apiKeyEnv: CM_SCNET_DEMO_ROUTE
+        models:
+          - id: GLM-5.2` : ''
+  writeFileSync(patch, `- insert:${route}\n    - id: cost-meter-compatibility-probe\n      name: ${JSON.stringify(pathToFileURL(join(repo, 'test/fixtures/host-compatibility-probe/index.mjs')).href)}\n`)
   const socket = createServer()
   await new Promise((resolve, reject) => { socket.once('error', reject); socket.listen(0, '127.0.0.1', resolve) })
   const port = socket.address().port
@@ -62,7 +77,7 @@ try {
   assert.ok(Object.values(proof.sharedHostModules).every(Boolean))
   assert.equal(proof.syntheticCalls, 3)
   assert.equal(proof.syntheticInputTokens, 300)
-  if (['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-alpha.1'].includes(hostVersion)) await assertHostHttp(port, 'web')
+  if (checkWebStartup(hostVersion)) await assertHostHttp(port, 'web')
   console.log('[ok] #195: real CLI install, bundle graph, Web startup, shared host peers and synthetic billing', JSON.stringify(proof))
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {

@@ -106,7 +106,20 @@ assert.equal(config.sidebarTodayMetric, 'tokens')
 assert.equal(control(inspect('today'), 'sidebarTodayTokens').props.disabled, true, 'at least one value remains visible')
 for (const selected of ['codex', 'strip-codex']) {
   const tree = inspect(selected)
-  assert.equal(nodes(tree).filter(node => node.props.role === 'switch' && !sidebarWideOptions.includes(node.props['data-display-option'])).length, 1, 'Codex has one explicit query-enable switch')
+  assert.equal(nodes(tree).filter(node => node.props.role === 'switch' && !sidebarWideOptions.includes(node.props['data-display-option'])).length, 4)
+  for (const [label,key,initial] of [['Global reset and grant alerts','codexResetAlerts',true],['Alert 24h before reset credit expiry','codexResetExpiryAlerts',false]]) {
+    const item = control(inspect(selected), label)
+    assert.equal(item.props.checked, initial)
+    item.props.onChange({ target: { checked: !initial } })
+    assert.equal(config[key], !initial)
+    control(inspect(selected), label).props.onChange({ target: { checked: initial } })
+  }
+  for (const checked of [true, false]) {
+    const toggle = control(inspect(selected), 'Third-party reset forecast')
+    assert.equal(toggle.props.checked, !checked)
+    toggle.props.onChange({ target: { checked } })
+    assert.equal(config.codexResetForecast, checked)
+  }
   for (const source of ['subscription', 'chatgpt']) {
     assert.ok(control(tree, 'Data source').children.some(node => node.props?.value === source))
     control(tree, 'Data source').props.onChange({ target: { value: source } })

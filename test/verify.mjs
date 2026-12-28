@@ -1209,7 +1209,7 @@ assert.deepEqual(CODING_PLAN_PROVIDERS.scnet.credentialEnvs, [], 'scnet 不需�
 }
 // Credits 折算数学:input+cacheWrite 计未命中、cacheRead 计命中、output 计输出(每百万 token)。
 {
-  const rate = { input: 7543, cachedInput: 189, output: 26400 }
+  const rate = { input: 6171, cachedInput: 1543, output: 21600 }
   const credits = scnetModelCredits({ input: 1_000_000, cacheWrite: 500_000, cacheRead: 2_000_000, output: 1_000_000 }, rate)
   const expected = (1_500_000 * rate.input + 2_000_000 * rate.cachedInput + 1_000_000 * rate.output) / 1_000_000
   assert.ok(Math.abs(credits - expected) < 1e-9, 'Credits 折算:未命中= input+cacheWrite')
@@ -1263,11 +1263,15 @@ assert.deepEqual(CODING_PLAN_PROVIDERS.scnet.credentialEnvs, [], 'scnet 不需�
     + (2_000_000 * flash.input + 1_000_000 * flash.output) / 1_000_000
   assert.ok(Math.abs(result.used - expectedUsed) < 1e-9, '仅折算周期内 SCNet 渠道的覆盖模型')
   assert.ok(Math.abs(result.byModel.glm52 - (1_000_000 * glm.input + 1_000_000 * glm.output) / 1_000_000) < 1e-9, '按归一化模型名分桶，排除其他渠道')
-  assert.equal(result.byModel['Not-In-Table'], undefined, '未覆盖模型不计入')
+  assert.equal(result.byModel.notintable, undefined, '未覆盖模型不计入')
   assert.equal(result.total, 240000, '总额度透传')
-  assert.equal(result.percent, Math.min(100, Math.round((expectedUsed / 240000) * 1000) / 10), '已用百分比')
-  assert.ok(result.windows.credits.text.includes('/ 240,000 Credits (est.)'), '文本窗口含估算标注')
-  assert.equal(result.windows.monthly.percent, result.percent, 'monthly 窗口与百分比一致')
+  assert.equal(result.percent, null, '混有未知模型时不得把已知部分当成总百分比')
+  assert.match(result.windows.credits.text, /\/ 240,000 Credits \(est\.\).*仅部分用量/)
+  assert.equal(result.windows.monthly, undefined)
+  assert.match(result.message, /缺少 SCNet 抵扣率/)
+  delete days['2026-08-10'].byProviderModel['scnet:Not-In-Table']
+  const complete = scnetTokenPlanWindows(days, { planCredits: 240000, planStart: '2026-08-05' }, nowMs)
+  assert.equal(complete.windows.monthly.percent, Math.min(100, Math.round((expectedUsed / 240000) * 1000) / 10), '费率齐全时显示已用百分比')
   assert.equal(scnetTokenPlanWindows(days, { planCredits: 0 }, nowMs), null, '非法 planCredits 返回 null')
 }
 
@@ -1377,7 +1381,7 @@ assert.deepEqual(CODING_PLAN_PROVIDERS.scnet.credentialEnvs, [], 'scnet 不需�
   assert.ok(clientSource.includes('&& state?.config?.hideOfficialBalance !== true'), 'footer 注册同口径门控官方余额')
   assert.ok(clientSource.includes('&& state?.config?.hideTodayCost !== true'), 'footer 注册同口径门控今日消耗')
   // 概览卡片 / BalancePanel / 预算明细今日行。
-  assert.ok(clientSource.includes('config.hideTodayCost === true ? null : el(Card,'), '概览今日卡片可整体隐藏')
+  assert.ok(clientSource.includes("if (key === 'today' && config.hideTodayCost === true) return null"), '概览今日卡片可整体隐藏')
   assert.ok(clientSource.includes("&& config.hideOfficialBalance !== true\n          ? el(BalancePanel"), '设置页官方余额面板可整体隐藏')
   const budgetBody = clientSource.slice(clientSource.indexOf('function budgetBoxBody('), clientSource.indexOf('function goBoxBody('))
   assert.ok(!budgetBody.includes("'data-cm-display': 'today'") && !budgetBody.includes('peakNoticeEl('), '预算容器不再包裹今日用量或峰谷组件；独立显示由运行时组合回归覆盖')
@@ -1715,6 +1719,11 @@ vm.runInNewContext(readFileSync(new URL('../lib/client.supergrok-auth.js', impor
   window: { __ModuleLoader__: { load: value => { superGrokFactory = value.factory } } },
 })
 descriptors.push(...superGrokFactory(() => ({})).CONTRIBUTION.descriptors)
+let quotaModelFactory
+vm.runInNewContext(readFileSync(new URL('../lib/client.quota-models.js', import.meta.url), 'utf8'), {
+  window: { __ModuleLoader__: { load: value => { quotaModelFactory = value.factory } } },
+})
+descriptors.push(...quotaModelFactory(() => ({})).CONTRIBUTION.descriptors)
 const clientMethods = Array.from(descriptors, d => d.method).sort()
 const serverMethods = TYPERT.invocations.map(i => i.method).sort()
 assert.deepEqual(clientMethods, serverMethods, '客户端 descriptor 与服务端 typert 清单方法一一对齐')
@@ -2004,7 +2013,7 @@ console.log('[ok] 宽泛匹配与跨厂商兑底(路由 provider 费用为零修
   // 旧 v3 checkpoint(ver 不匹配)隔离——宿主 ver 检查拒绝旧行并全量 refold,
   // 不会对旧结构 state 调用 parse。
   const projRow = { ver: def.stateVersion, seq: events.length, val: structuredClone(projState) }
-  assert.equal(projRow.ver, 14, 'stateVersion 为 14（按宿主继承边界重放旧 checkpoint）')
+  assert.equal(projRow.ver, 16, 'stateVersion 为 16（重放未采纳请求的实际模型）')
   usageProjectionStateSchema.parse(projRow.val)
   // ⑤ issue #43 崩溃点复现对照:缺 stateSchema 的定义(fork 0.2.0 场景)在
   // restore 路径抛出与 issue 报错完全一致的 TypeError。
@@ -2513,7 +2522,7 @@ console.log('[ok] OpenRouter/SiliconFlow/CommandCode 解析器与白名单通过
   assert.ok(scheduled >= 1, '清洗后调度落盘')
   // 投影与启动接线:源码结构断言(投影无独立运行时入口,行为经宿主重放自愈)。
   const indexSource = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
-  assert.ok(indexSource.includes('stateVersion: 14'), '投影 stateVersion 14：按宿主继承边界重放旧 checkpoint')
+  assert.ok(indexSource.includes('stateVersion: 16'), '投影 stateVersion 16：重放未采纳请求的实际模型')
   assert.ok(indexSource.includes("if (event.type === 'session')") && indexSource.includes('createdAt') && indexSource.includes('seedLength'), '投影记录会话创建时刻与 seedLength(旧宿主兼容+多 end-seed 延迟扣除)')
   assert.ok(indexSource.includes("if (event.type === 'session/end-seed')"), '投影识别 session/end-seed fork 种子边界(issue #55)')
   assert.ok(indexSource.includes('isSeedBySeq') && indexSource.includes('hasExactBoundary') && indexSource.includes('seedEndSeq'), '投影优先使用精确继承边界，兼容旧日志(issue #55/#61)')
@@ -3084,7 +3093,7 @@ console.log('[ok] OpenRouter/SiliconFlow/CommandCode 解析器与白名单通过
   // 9) 接线:index.js 实时钩子走指纹窗口去重(包装层改挂上游,不再一律丢弃,
   // issue #76)+ 投影改挂去重 + 启动清洗迁移门控。
   const indexSrc70 = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
-  assert.ok(indexSrc70.includes('usageDeduper.admit(sessionId, model, provider, buckets, atMs)'), '实时 llm/stream 计费回调经指纹窗口去重入账(包装层单链不再漏计)')
+  assert.ok(indexSrc70.includes('usageDeduper.admit(sessionId, model, provider, buckets, atMs, attempt?.retryKey)'), '实时 llm/stream 计费回调经指纹窗口去重入账(包装层单链不再漏计)')
   assert.ok(indexSrc70.includes('isWrapperProviderId(rawProvider)') && indexSrc70.includes('wrapperUpstreamProvider(rawProvider) ?? rawProvider'), 'costUsage 投影对包装层 provider 改挂上游(不再一律跳过)')
   assert.ok(indexSrc70.includes('dedupeWrapperProviderDays(ledger.days') && indexSrc70.includes("'modlens-wrapper-dedup-v1'"), '启动清洗接入一次性迁移(migrations 标记防重跑)')
   const backfillSrc70 = readFileSync(new URL('../lib/backfill.js', import.meta.url), 'utf8')
@@ -3672,7 +3681,7 @@ console.log('[ok] OpenRouter/SiliconFlow/CommandCode 解析器与白名单通过
         date: todayKey, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, calls: 1, cost: 0,
         byProviderModel: {
           'scnet:GLM-5.2': { input: 1_000_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0, reasoning: 0, calls: 1, cost: 0 },
-          'scnet:Not-In-Table': { input: 8_000_000, output: 8_000_000, cacheRead: 0, cacheWrite: 0, reasoning: 0, calls: 1, cost: 0 },
+          'other:Not-In-Table': { input: 8_000_000, output: 8_000_000, cacheRead: 0, cacheWrite: 0, reasoning: 0, calls: 1, cost: 0 },
         },
         sessions: [],
       },
@@ -4800,13 +4809,13 @@ console.log('[ok] OpenRouter/SiliconFlow/CommandCode 解析器与白名单通过
     assert.equal(pkg.dependencies[name], undefined, `${name} 由宿主提供，不打包独立生产副本(#106)`)
     assert.equal(typeof pkg.peerDependencies[name], 'string', `${name} 声明宿主 peer 契约`)
     const pinned = pkg.devDependencies[name]
-    assert.equal(pinned, '0.3.0-rc.5', `${name} 开发依赖与当前验证的 DSH 版本一致`)
+    assert.equal(pinned, '0.4.0-rc.1', `${name} 开发依赖与当前验证的 DSH 版本一致`)
     assert.ok(wsYaml.includes(`'${name}@${pinned}'`), `workspace 排除表与锁版一致(${name}@${pinned})`)
   }
-  // DSH 0.3 的宿主模块要求 Cordis 4.2；开发回归显式锁定同一代，
+  // DSH 0.4 RC.1 的宿主模块要求 Cordis 4.3；开发回归显式锁定同一代，
   // 避免传递解析回旧 Cordis，或升级宿主后漏改 workspace 年龄排除表。
   const cordis = pkg.devDependencies['@deepseek-ai/cordis']
-  assert.equal(cordis, '4.2.1', '开发回归显式锁定 DSH 0.3 使用的 Cordis 4.2.1')
+  assert.equal(cordis, '4.3.0', '开发回归显式锁定 DSH 0.4 RC.1 使用的 Cordis 4.3.0')
   assert.ok(wsYaml.includes(`'@deepseek-ai/cordis@${cordis}'`), `workspace 排除表与锁版一致(@deepseek-ai/cordis@${cordis})`)
   assert.ok(wsYaml.includes(`esbuild@${String(pkg.devDependencies.esbuild ?? '').replace(/^\^/, '')}`), 'workspace 排除表包含 esbuild 当前开发版')
   console.log('[ok] 生产依赖精确锁版门禁(#72 防回归)通过')
@@ -5361,7 +5370,29 @@ console.log('[ok] OpenRouter/SiliconFlow/CommandCode 解析器与白名单通过
   const dayRev11 = Object.values(replayedRev11.days)[0]
   assert.deepEqual(Object.keys(dayRev11), ['opencode-go:deepseek-v4-flash'], '反序急切对只落上游键')
   assert.equal(dayRev11['opencode-go:deepseek-v4-flash'].calls, 1, '反序急切对恰记一次(预扫描窗口覆盖后到包装层)')
-  console.log('[ok] 回放两遍扫(包装单链改挂计入/反序急切对单记)通过')
+  // Alpha.2 can fork after a completed step while the parent's turn is still open.
+  // Identical usage on opposite sides of the boundary represents two distinct requests.
+  const message = (seq, turn, provider) => ({ type: 'assistant/message', seq, time: T0,
+    data: { turn, step: 1, usage: usageRow11, message: { source: { provider, model: 'mock' } } } })
+  for (const [parent, child] of [['mock', 'modlens-mock'], ['modlens-mock', 'modlens-mock'], ['modlens-mock', 'mock']]) {
+    // Also cover an inherited marker with reused turn/step numbers.
+    for (const [cut, childTurn] of [[{ seedLength: 4 }, 2], [{}, 1]]) {
+      const replay = replaySessionRecords([
+        { type: 'session', id: 'fork', createdAt: T0, isSeeded: true, ...cut },
+        { type: 'turn/start', time: T0, seq: 0, data: { turn: 1 } },
+        { type: 'step/start', time: T0, seq: 1, data: { turn: 1, step: 1 } },
+        message(2, 1, parent),
+        { type: 'step/end', time: T0, seq: 3, data: { turn: 1, step: 1 } },
+        { type: 'session/end-seed', time: T0, seq: 4, data: { inherited: true } },
+        message(5, childTurn, child),
+        message(6, childTurn, 'modlens-mock'),
+      ], cfg11, null, true)
+      assert.deepEqual(replay.samples.map(row => [row.seed, row.logSeq, row.provider]), [
+        [true, 2, 'mock'], [false, 5, 'mock'],
+      ], 'deduplicate forwarding within the child without dropping an equal parent or child call')
+    }
+  }
+  console.log('[ok] 包装路由回放在继承段和子会话内分别去重')
 }
 
 // 11-4) 本地模型零价(issue #76 附带):不再误套云端价 + 云端回归 + 覆盖逃生门。
@@ -7037,6 +7068,7 @@ await import('./gateway-retry.mjs')
 await import('./gateway-magpie.mjs')
 await import('./openkodo-quota.mjs')
 await import('./modelgo-balance.mjs')
+await import('./quota-model-access.mjs')
 await import('./cache-lifecycle.mjs')
 await import('./core-boundaries.mjs')
 await import('./go-credentials.mjs')
@@ -7082,12 +7114,22 @@ await import('./scoped-billing.mjs')
 await import('./billing-channel-peak.mjs')
 await import('./sidebar-quota-hover.mjs')
 await import('./scnet-snapshot.mjs')
+await import('./scnet-usage.mjs')
+await import('./scnet-routes.mjs')
+await import('./scnet-refresh.mjs')
+await import('./scnet-subscription.mjs')
+await import('./scnet-web.mjs')
 await import('./project-audit.mjs')
 await import('./deepseek-pricing-september.mjs')
 await import('./deepseek-pricing-official.mjs')
 await import('./model-history-reprice.mjs')
 await import('./history-reprice-usage.mjs')
-await import('./timeline-history-repricing.mjs')
+await import('./deepseek-attempt-usage.mjs')
+await import('./retry-ledger.mjs')
+await import('./retry-stream.mjs')
+await import('./retry-replay.mjs')
+await import('./retry-history.mjs')
+await import('./retry-ui.mjs')
 await import('./dynamic-pricing.mjs')
 await import('./sidebar-simple.mjs')
 await import('./sidebar-regressions.mjs')
@@ -7095,6 +7137,7 @@ await import('./gpt-astra-pricing.mjs')
 await import('./gpt-63-astra-pricing.mjs')
 await import('./pricing-model-matching.mjs')
 await import('./provider-pricing-coverage.mjs')
+await import('./tokenriver-pricing.mjs')
 await import('./december-23-pricing.mjs')
 await import('./ollama-cloud-pricing.mjs')
 await import('./volcengine-pricing.mjs')
@@ -7158,7 +7201,10 @@ await import('./billion-context-compatibility.mjs')
 await import('./billion-context-history-cache.mjs')
 {
   // These fixtures instrument process globals and require a clean module cache.
-  for (const file of ['test/billion-context-peer.mjs', 'test/optional-integrations.mjs']) {
+  // On Windows, deleting TZ after Timeline changes it can leave V8 and child processes on different dates.
+  for (const file of ['test/timeline-history-repricing.mjs',
+    'test/billion-context-peer.mjs', 'test/optional-integrations.mjs',
+    'test/codex-reset-forecast.mjs', 'test/codex-reset-events.mjs', 'test/codex-advice.mjs']) {
     const result = spawnSync(process.execPath, [file], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' })
     assert.equal(result.status, 0, result.stderr || result.stdout)
     console.log(result.stdout.trim())
@@ -7222,6 +7268,7 @@ await import('./catalog-october-28.mjs')
 await import('./catalog-november-05.mjs')
 await import('./minimax-m4-pricing.mjs')
 await import('./custom-balance-expressions.mjs')
+await import('./auto-quota-fields.mjs')
 await import('./provider-peak-schedule.mjs')
 await import('./peak-timezone.mjs')
 await import('./native-search-manual.mjs')

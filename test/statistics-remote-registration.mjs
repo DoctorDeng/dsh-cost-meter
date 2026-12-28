@@ -2,7 +2,7 @@
 // real browser Registry and Gateway. Only the connection carrier/UI are fakes.
 // DSH_TEST_NODE_MODULES must point to the host generation under test.
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -46,9 +46,15 @@ function moduleFrom(source, require) {
   })
   return factory(require)
 }
-const runtimeClient = id => moduleFrom(readFileSync(join(dirname(req.resolve(id)), 'client.js'), 'utf8'), name => {
-  assert.equal(name, '@deepseek-ai/cordis'); return cordis
-})
+const runtimeClient = id => {
+  const dir = dirname(req.resolve(id))
+  const browser = join(dir, 'client.browser.js')
+  return moduleFrom(readFileSync(existsSync(browser) ? browser : join(dir, 'client.js'), 'utf8'), name => {
+    if (name === 'zod') return req('zod')
+    assert.equal(name, '@deepseek-ai/cordis')
+    return cordis
+  })
+}
 const pluginSource = file => baseline
   ? execFileSync('git', ['show', 'v1.8.1:lib/' + file], { encoding: 'utf8' })
   : readFileSync(new URL('../lib/' + file, import.meta.url), 'utf8')
@@ -58,9 +64,11 @@ const pricing = baseline ? null : moduleFrom(pluginSource('client.pricing.js'), 
 const sessionList = baseline ? null : moduleFrom(pluginSource('client.session-list.js'), () => React)
 const commandCode = baseline ? null : moduleFrom(pluginSource('client.commandcode.js'), () => React)
 const superGrok = baseline ? null : moduleFrom(pluginSource('client.supergrok-auth.js'), () => React)
+const quotaModels = baseline ? null : moduleFrom(pluginSource('client.quota-models.js'), () => React)
 const chunks = new Map([
   ['./client.statistics.js', statistics], ['./client.openrouter.js', catalog], ['./client.pricing.js', pricing],
   ['./client.session-list.js', sessionList], ['./client.commandcode.js', commandCode], ['./client.supergrok-auth.js', superGrok],
+  ['./client.quota-models.js', quotaModels],
 ])
 let loadCalls = 0, failLoad = false
 const requireMain = id => id === 'react' ? React : {}
@@ -93,6 +101,7 @@ class Connection extends Service {
         }
         if (endpoint === 'costMeter/updateConfig') { state.config = applyConfigPatch(state.config, payload.args.patch).config; return { ok: true, value: state } }
         if (endpoint === 'costMeter/billingStorage') return { ok: true, value: await manageBillionStorage(ledger.path, payload.args.options) }
+        if (endpoint === 'costMeter/quotaModelAccess') return { ok: true, value: { status: 'ready', configured: false } }
         if (endpoint === 'costMeter/superGrokAuth') return { ok: true, value: {
           available: true, connected: false, busy: false, phase: 'idle', account: '', expiresAt: 0,
           authorizeUrl: '', code: 'disconnected', message: '',
@@ -107,6 +116,7 @@ class Connection extends Service {
         if (endpoint === 'costMeter/repriceHistory' || endpoint === 'costMeter/repriceModelHistory') return { ok: true, value: { ok: true, message: 'synthetic recalculation' } }
         if (endpoint === 'costMeter/getContextCosts') return { ok: true, value: getContextCosts(ledger, { get: () => undefined }, payload.args.query) }
         if (endpoint === 'costMeter/getContextIntegration') return { ok: true, value: await getContextIntegration({ get: () => undefined }) }
+        if (endpoint === 'costMeter/scnetConsole') return { ok: true, value: { ok: true, message: '' } }
         if (endpoint === 'costMeter/loginCodingPlan') return { ok: true, value: { ok: false, message: 'synthetic login response', state } }
         if (endpoint === 'costMeter/getBillingStatistics') return { ok: true, value: billingStatistics(ledger, payload.args.query) }
         if (endpoint === 'costMeter/getBillingExport') return { ok: true, value: exporter.get(payload.args.query) }
@@ -231,6 +241,8 @@ try {
     const repeatedPreload = await Page.prefetch({ state, sessionId: 'selected' })
     assert.ok(repeatedPreload.every(result => result.status === 'fulfilled'), 'repeated preloads return both cached snapshots')
     assert.equal(calls.length, prefetchedCount, 'immediate repeated preloads reuse both fresh snapshots without another RPC')
+    assert.equal((await first.api.scnetConsole('status')).ok, true)
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['costMeter/scnetConsole', { action: 'status' }])
     assert.equal((await first.api.loginCodingPlan('qwen')).message, 'synthetic login response')
     assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['costMeter/loginCodingPlan', { provider: 'qwen' }], 'login RPC reaches the real gateway with its provider parameter')
     for (const fn of listeners.get('pointerover') ?? []) fn({ target: { closest: () => null } })
@@ -258,7 +270,8 @@ try {
     await first.api.updateConfig({ sessionListCosts: true })
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(registrations.has('sidebar.workspaces.session.row.action:cost-meter-session-list'), 'enabling amounts mounts the shipped lazy session list')
-    assert.equal((await client.get('remote.costMeter').getSessionListCosts({ sessionIds: ['selected'], period: 'total' })).value.length, 0)
+    const costMeter = client.get('remote:costMeter') ?? client.get('remote.costMeter')
+    assert.equal((await costMeter.getSessionListCosts({ sessionIds: ['selected'], period: 'total' })).value.length, 0)
     const hasCommandCodeRuntime = () => client.typert.remotes.list().some(d => d.method === 'commandCodeRuntime')
     assert.equal(hasCommandCodeRuntime(), false, 'CommandCode runtime RPC stays lazy until the provider settings open')
     const [Provider, sameProvider] = await Promise.all([first.api.loadCommandCode(), first.api.loadCommandCode()])
@@ -269,6 +282,13 @@ try {
     assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['costMeter/commandCodeRuntime', { options: runtimeOptions }])
     assert.equal((await first.api.superGrokAuth({ action: 'status' })).code, 'disconnected')
     assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['costMeter/superGrokAuth', { request: { action: 'status' } }])
+    const hasQuotaModels = () => client.typert.remotes.list().some(d => d.method === 'quotaModelAccess')
+    assert.equal(hasQuotaModels(), false, 'model access stays lazy until the quota panel opens')
+    const [Models, sameModels] = await Promise.all([first.api.loadQuotaModels(), first.api.loadQuotaModels()])
+    assert.equal(Models, sameModels, 'provider cards and global access share one mount')
+    const request = { action: 'status', preset: 'modelgo', accountId: 'default' }
+    assert.equal((await costMeter.quotaModelAccess(request)).value.status, 'ready')
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['costMeter/quotaModelAccess', { request }])
     const expectedMethods = TYPERT.invocations.filter(d => d.namespace === 'costMeter').map(d => d.method).sort()
     const actualMethods = Array.from(client.typert.remotes.list().filter(d => d.namespace === 'costMeter'), d => d.method).sort()
     assert.deepEqual(actualMethods, expectedMethods, 'main and all mounted lazy methods coexist exactly once')
@@ -280,6 +300,9 @@ try {
     state.config.sessionListCosts = false
     const second = await activate()
     assert.equal(hasCommandCodeRuntime(), false, 'reactivation starts without the previous provider mount')
+    assert.equal(hasQuotaModels(), false, 'reactivation drops the model access mount')
+    assert.equal(typeof await second.api.loadQuotaModels(), 'function')
+    assert.equal(hasQuotaModels(), true)
     assert.equal(typeof await second.api.loadCommandCode(), 'function')
     const Reopened = await second.api.loadStatistics()
     assert.equal(typeof await second.api.loadPricing(), 'function', 'pricing contribution supports plugin reload')

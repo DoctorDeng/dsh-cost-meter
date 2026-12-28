@@ -110,7 +110,9 @@ window.__ModuleLoader__.load({
         const codex = preview && state.displayPreviewCodex ? state.displayPreviewCodex : codexQuotaSnapshot()
         const current = codex.status === 'ok' && (preview || (codex.source === (config.codexQuotaSource ?? 'auto') && now - codex.fetchedAt < 600000))
         const weekly = current ? codex.windows?.weekly : null
-        const credits = current && helpers.creditSummary?.(codex, locale === 'en')
+        const codexEntry = current && !preview && entries.find(entry => entry.kind === 'codex')
+        const tools = current && helpers.codexModule?.()
+        const credits = current && tools?.creditInfo?.(codex, locale === 'en', now, !preview && config)?.summary
         const close = () => {
           setOpen(null)
           const button = [...(root.current?.querySelectorAll('[data-cm-icon-key]') ?? [])].find(node => node.dataset.cmIconKey === open)
@@ -141,6 +143,7 @@ window.__ModuleLoader__.load({
             balanceAmount ? el('span', { className: 'cm-icons-amount' }, balanceAmount) : null)
         }
         return el(Fragment, null, !sheet?.managed && el('style', null, css),
+          codexEntry && helpers.codexMonitor?.(config, codexEntry.node.props.api, codex),
           el('div', { className: 'cm-icons', 'data-cm-mobile': native ? 'true' : undefined, ref: root, onKeyDownCapture: event => { if (event.key === 'Escape' && open !== null) { event.stopPropagation(); close() } } },
             el('div', { className: 'cm-icons-row', role: 'group', 'aria-label': text('费用图标，点击展开', 'Cost icons; click for details') },
               el('div', { className: 'cm-icons-list' }, ...sidebarIconOrder(slots).map(button))),

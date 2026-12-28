@@ -160,7 +160,32 @@ await page.exposeFunction('saveConfig', patch => {
 })
 try {
   await page.goto(url)
-  if (process.argv.includes('--custom-order-only')) {
+  if (process.argv.includes('--forecast-only')) {
+    await page.getByRole('tab', { name: '显示', exact: true }).click()
+    const toggle = page.locator('input[data-display-option=codex-forecast]')
+    for (const [tab, key, checked] of [['侧栏', 'codex', true], ['输入区', 'strip-codex', false]]) {
+      await page.getByRole('tab', { name: tab, exact: true }).click()
+      await page.getByLabel('调整组件', { exact: true }).selectOption(key)
+      assert.equal(await toggle.isChecked(), !checked)
+      await page.getByText(/默认关闭。开启后.*codex-reset.com/).waitFor()
+      const alerts = page.locator('input[data-display-option=codex-alerts]')
+      const expiry = page.locator('input[data-display-option=codex-expiry-alerts]')
+      assert.equal(await alerts.isChecked(), checked)
+      assert.equal(await expiry.isChecked(), !checked)
+      await alerts.setChecked(!checked)
+      await page.waitForFunction(value => window.current().codexResetAlerts === value, !checked)
+      await expiry.setChecked(checked)
+      await page.waitForFunction(value => window.current().codexResetExpiryAlerts === value, checked)
+      await toggle.setChecked(checked)
+      await page.waitForFunction(value => window.current().codexResetForecast === value, checked)
+      assert.equal(saved.codexResetAlerts, !checked)
+      assert.equal(saved.codexResetExpiryAlerts, checked)
+      assert.equal(saved.codexResetForecast, checked)
+      await page.screenshot({ path: join(output, key + '-forecast.png') })
+    }
+    assert.deepEqual(errors, []); assert.deepEqual(external, [])
+    console.log('[ok] Forecast opt-in persists from both display inspectors')
+  } else if (process.argv.includes('--custom-order-only')) {
     await checkCustomBalanceOrder(page)
   } else if (process.argv.includes('--quota-sidebar-only')) {
     const sidebar = page.locator('#actual-sidebar')

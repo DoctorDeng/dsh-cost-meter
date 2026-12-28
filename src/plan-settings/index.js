@@ -1,7 +1,7 @@
 /** On-demand subscription settings, including WorkBuddy account statistics. */
 window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-accounts.js', factory: (require, defineStyles) => {
     const sheet = defineStyles?.(() => accountEditorCss)
-  const { createElement: el, useState, useEffect, useRef, Fragment } = require('react')
+  const { createElement: el, useState, useEffect, useLayoutEffect = useEffect, useRef, Fragment } = require('react')
   const subscriptionCatalog = /* SUBSCRIPTION_CATALOG_SOURCE */ {}
   const modelGoLogo = /* MODELGO_LOGO_SOURCE */ null
   const modelGoUrl = 'https://modelgo.ai/zh?utm_source=dsh-cost-meter&utm_medium=sponsorship&utm_campaign=app&utm_adgroup=quota'
@@ -17,9 +17,57 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
       .cm-cred-row>.cm-field{flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:0}
       @media (max-width:560px){.cm-cred-row{grid-template-columns:minmax(0,1fr)}.cm-cred-row>.cm-field{margin-top:2px}}
       .cm-account-editor,.cm-account-fields,.cm-account-select{display:grid;min-width:0;gap:10px}
-      .cm-quota-intro>.cm-btn{white-space:nowrap}
-      .cm-quota-intro>.cm-note{flex:1 1 210px}
-      .cm-quota-intro{margin-bottom:5px}
+      .cm-quota-intro>.cm-check{margin-right:auto}
+      .cm-budget-head.cm-quota-intro{justify-content:flex-end;margin-bottom:5px;flex-wrap:wrap}
+      .cm-quota-provider{margin:10px 0;min-width:0}
+      .cm-quota-provider .cm-input{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+      .cm-quota-provider .cm-field{min-width:0}
+      .cm-provider-fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}
+      .cm-quota-list{display:flex;flex-direction:column;gap:8px;container:cm-quotas / inline-size}
+      .cm-quota-card>.cm-budget-head{flex-wrap:wrap;justify-content:flex-start}
+      .cm-check.cm-quota-toggle{
+        --toggle-color:var(--dsw-alias-state-business-primary,#375fe1);
+        min-height:30px;white-space:nowrap;font-weight:500;gap:7px;user-select:none
+      }
+      .cm-quota-toggle::after{content:"";width:1px;height:16px;margin:0 4px 0 6px;background:var(--dsw-alias-border-l1)}
+      .cm-quota-toggle input[role=switch]{
+        appearance:none;display:flex;align-items:center;cursor:pointer;box-sizing:border-box;
+        width:34px;height:20px;flex:none;margin:0;border:0;border-radius:4px;padding:3px;
+        background:color-mix(in srgb,var(--dsw-alias-label-primary) 31%,var(--dsw-alias-bg-layer-1))
+      }
+      .cm-quota-toggle input[role=switch]::before{content:"";width:14px;height:14px;border-radius:2px;background:white;box-shadow:0 1px 2px #0002}
+      .cm-quota-toggle input[role=switch]:checked{background:var(--toggle-color)}
+      .cm-quota-toggle input[role=switch]:checked::before{transform:translateX(14px)}
+      .cm-quota-toggle input:focus-visible{outline:2px solid var(--toggle-color);outline-offset:2px}
+      @media (forced-colors:active){
+        .cm-quota-toggle input[role=switch]{appearance:auto}
+        .cm-quota-toggle input[role=switch]::before{display:none}
+      }
+      .cm-quota-card .cm-quota-name{flex:1 1 max-content;max-width:100%;overflow-wrap:anywhere}
+      .cm-quota-name .cm-collapse-h{max-width:100%}
+      .cm-quota-sidebar{white-space:nowrap}
+      .cm-quota-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-left:auto;max-width:100%}
+      .cm-quota-actions .cm-btn{white-space:nowrap}
+      @container cm-quotas (max-width:360px){
+        .cm-quota-card{padding-inline:10px}
+        .cm-quota-card .cm-quota-name{flex-basis:50%}
+        .cm-check.cm-quota-toggle{font-size:12px;gap:5px}
+        .cm-quota-toggle::after{display:none}
+        .cm-quota-actions{gap:5px}
+        .cm-quota-actions .cm-btn.small{padding-inline:7px}
+      }
+      .cm-quota-actions .cm-model-toggle{
+        --accent:var(--dsw-alias-state-business-primary,#375fe1);
+        display:inline-flex;align-items:center;gap:8px;font-weight:500;
+        color:color-mix(in srgb,var(--accent) 86%,var(--dsw-alias-label-primary));
+        border-color:color-mix(in srgb,var(--accent) 24%,transparent);background:color-mix(in srgb,var(--accent) 6%,transparent)
+      }
+      .cm-model-toggle::after{content:"";width:5px;height:5px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)}
+      .cm-model-toggle[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
+      .cm-model-toggle:hover,.cm-model-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--accent) 13%,transparent);border-color:color-mix(in srgb,var(--accent) 44%,transparent)}
+      .cm-model-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+      .cm-model-inline{min-width:0;border-top:1px solid var(--dsw-alias-border-l1);padding-top:12px}
+      .cm-model-inline .cm-model-panel{display:grid;gap:10px;border:0;border-radius:0;padding:0;background:transparent}
       .cm-quota-recovery{margin:4px 0 8px}
       .cm-quota-hidden{margin-top:16px}.cm-quota-hidden>summary{cursor:pointer}.cm-quota-hidden>.cm-budget-head{padding:6px 0;justify-content:space-between}
       .cm-account-editor{gap:14px}
@@ -37,8 +85,6 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
         background-image:linear-gradient(105deg,rgba(39,123,242,.035),rgba(19,193,140,.055));
         container:cm-modelgo / inline-size
       }
-      [data-quota-plan=modelgo]>.cm-budget-head{flex-wrap:wrap}
-      [data-quota-plan=modelgo] .cm-quota-name{flex:1 0 max-content}
       .cm-mg-name,.cm-mg-offer,.cm-mg-deal,.cm-mg-brand{display:flex;align-items:center;gap:6px}
       .cm-mg-name{flex-wrap:wrap}
       .cm-mg-brand{white-space:nowrap}
@@ -56,6 +102,8 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
       .cm-quota-rate .cm-btn.cm-rate-open:hover:enabled{background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
       .cm-quota-rate .cm-rate-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
       .cm-quota-rate .cm-rate-open:disabled{opacity:.58}
+      /* 尚无可调模型时，灰色倍率按钮只在额度设置展开后显示。 */
+      .cm-quota-card:has(.cm-model-toggle)>.cm-quota-rate:has(.cm-rate-open:disabled):not(:has(~.cm-collapse-body)){display:none}
       [data-quota-plan=modelgo] .cm-collapse-body{margin-top:2px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l2)}
       .cm-mg-credentials{display:flex;flex-direction:column;gap:6px}
       .cm-mg-credentials .cm-hint{line-height:1.6;overflow-wrap:anywhere}
@@ -65,14 +113,6 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
       @container cm-modelgo (max-width:455px){
         .cm-mg-deal{order:1;width:100%}
         .cm-mg-deal::before{display:none}
-      }
-      @container cm-modelgo (max-width:390px){
-        [data-quota-plan=modelgo] .cm-quota-name:has(+.cm-quota-sidebar),[data-quota-plan=modelgo] .cm-quota-name:has(.cm-mg-name[lang=en]){flex-basis:calc(100% - 36px)}
-        [data-quota-plan=modelgo]>.cm-budget-head{justify-content:flex-start}
-        [data-quota-plan=modelgo]>.cm-budget-head>.cm-btn:first-of-type{margin-left:auto}
-      }
-      @container cm-modelgo (max-width:280px){
-        [data-quota-plan=modelgo] .cm-quota-name{flex-basis:calc(100% - 36px)}
       }
     `
   return { mount(helpers) {
@@ -116,7 +156,7 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
           for (const config of [backup.quotaRecovery, backup.config ?? backup].filter(Boolean)) {
             const gateways = config.gatewayQuotas?.sources ?? (Array.isArray(config.gatewayQuotas) ? config.gatewayQuotas : [])
             for (const row of gateways) if (typeof row?.id === 'string' && !importedGateways.has(row.id)) {
-              importedGateways.set(row.id, { ...pick(row, ['type', 'label', 'baseURL', 'display', 'refreshMinutes', 'includeProviders', 'antigravityOnlyGemini', 'hiddenAccountIds', 'mergeWorkBuddyAccounts', 'windowOrder', 'hiddenWindows', 'accountOrder', 'countDisplay']),
+              importedGateways.set(row.id, { ...pick(row, ['type', 'label', 'baseURL', 'display', 'refreshMinutes', 'includeProviders', 'antigravityOnlyGemini', 'hiddenAccountIds', 'mergeWorkBuddyAccounts', 'mergeProviderAccounts', 'windowOrder', 'hiddenWindows', 'accountOrder', 'countDisplay']),
                 id: randomSourceId(), enabled: false, allowedHosts: [], allowInsecureHttp: false })
             }
             const custom = config.customBalances ?? (config.customBalance?.request?.url ? [config.customBalance] : [])
@@ -263,13 +303,16 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
           s.type === 'magpie' && el('fieldset', { className: 'cm-account-visible' },
             el('legend', null, resolveLocale(config) === 'en' ? 'Visible quota accounts' : '显示的额度账号'),
             el('label', null, words('额度显示', 'Quota display'), el('select', { className: 'cm-input', value: s.countDisplay ?? 'auto', onChange: e => patch({ countDisplay: e.target.value }) },
-              ...[['auto', words('跟随套餐设置', 'Plan setting')], ['remaining', words('剩余 / 总额', 'Remaining / total')], ['used', words('已用 / 总额', 'Used / total')], ['percent', words('百分比', 'Percentage')]].map(([value, title]) => el('option', { key: value, value }, title)))),
+              ...[['auto', words('跟随套餐设置', 'Plan setting')], ['remaining', words('剩余 / 总额', 'Remaining / total')], ['totalRemaining', words('只显示剩余总积分', 'Total remaining credits only')], ['used', words('已用 / 总额', 'Used / total')], ['percent', words('百分比', 'Percentage')]].map(([value, title]) => el('option', { key: value, value }, title)))),
+            el('label', null, el('input', { type: 'checkbox', checked: s.mergeProviderAccounts === true,
+              onChange: event => patch({ mergeProviderAccounts: event.target.checked }) }),
+              words('合并同一供应商的账号积分', 'Combine account credits by provider')),
+            !s.mergeProviderAccounts && el('label', null, el('input', { type: 'checkbox', checked: s.mergeWorkBuddyAccounts === true,
+              onChange: event => patch({ mergeWorkBuddyAccounts: event.target.checked }) }),
+              words('合并 WorkBuddy 账号积分', 'Combine WorkBuddy account credits')),
             choices(live.magpieAccounts ?? live.accounts, 'accountOrder', 'hiddenAccountIds'),
             choices(live.magpieWindows ?? [], 'windowOrder', 'hiddenWindows'),
-            s.hiddenAccountIds?.length > 0 && el('button', { type: 'button', className: 'cm-btn small', onClick: () => patch({ hiddenAccountIds: [] }) }, resolveLocale(config) === 'en' ? 'Show all' : '全部显示'),
-            el('label', null, el('input', { type: 'checkbox', checked: s.mergeWorkBuddyAccounts === true,
-              onChange: event => patch({ mergeWorkBuddyAccounts: event.target.checked }) }),
-              resolveLocale(config) === 'en' ? 'Combine WorkBuddy account credits' : '合并 WorkBuddy 账号积分')),
+            s.hiddenAccountIds?.length > 0 && el('button', { type: 'button', className: 'cm-btn small', onClick: () => patch({ hiddenAccountIds: [] }) }, resolveLocale(config) === 'en' ? 'Show all' : '全部显示')),
           live.unsupportedProviders.length > 0 ? el('div', { className: 'cm-note' }, t('gatewaySourceUnsupported') + ': ' + live.unsupportedProviders.join(', ')) : null,
           live.accounts.length > 0 ? live.accounts.map(account) : ['ok', 'partial'].includes(live.status) ? el('div', { className: 'cm-bal-line' }, t('gatewaySourceNoAccounts')) : null),
         onToggle: value => patch({ enabled: value }),
@@ -457,6 +500,128 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
           : el('p', { className: 'cm-note' }, text('启用并刷新后自动读取 dsh-connect-trae 中已登录的国内版、企业版和国际版状态。', 'Enable and refresh to read signed-in CN, Enterprise and International editions from dsh-connect-trae.')),
         el('p', { className: 'cm-note', style: { marginTop: 8 } }, text('全部 Trae 调用 API 等值：今日 ', 'API-equivalent value of all Trae calls: today ') + formatMoneyUsd(equiv(state.today), state.config) + text('；累计 ', '; total ') + formatMoneyUsd(equiv(state.total), state.config) + text('。', '.')))
     }
+    function ScnetConsole({ api, live, en, ready, busy }) {
+      const phase = live.scnetWeb ?? 'idle'
+      const pending = phase === 'pending'
+      const connected = phase === 'connected' || phase === 'refreshing'
+      const [confirm, setConfirm] = useState(false)
+      const [action, setAction] = useState('')
+      const [error, setError] = useState('')
+      const mounted = useRef(false), acting = useRef(false), polling = useRef(null)
+      const client = useRef(api)
+      const text = (zh, english) => en ? english : zh
+      const failure = text('无法连接 SCNet 控制台，请重试。', 'Could not reach the SCNet console. Try again.')
+      useEffect(() => { client.current = api }, [api])
+      useEffect(() => {
+        mounted.current = true
+        return () => { mounted.current = false }
+      }, [])
+      useEffect(() => {
+        setConfirm(false)
+        setError('')
+        if (phase !== 'pending' && phase !== 'refreshing') return
+        // Only check the operation already started by the host. Never start a refresh from this timer.
+        let active = true
+        const timer = setInterval(async () => {
+          if (acting.current || polling.current) return
+          try {
+            polling.current = client.current.scnetConsole('status')
+            const result = await polling.current
+            if (!active || acting.current) return
+            if (result.state) clearInterval(timer)
+            setError(result.ok || result.state ? '' : result.message || failure)
+          } catch {
+            if (active && !acting.current) setError(failure)
+          } finally {
+            polling.current = null
+          }
+        }, 2000)
+        return () => { active = false; clearInterval(timer) }
+      }, [phase, failure])
+
+      const run = async command => {
+        if (acting.current) return
+        acting.current = true
+        setAction(command)
+        setError('')
+        setConfirm(false)
+        try {
+          // A cancel click can arrive while the last status check is in flight.
+          const finished = polling.current && await polling.current.catch(() => null)
+          if (!mounted.current || finished?.state) return
+          const result = await api.scnetConsole(command)
+          if (mounted.current && !result.ok) setError(result.message || failure)
+        } catch {
+          if (mounted.current) setError(failure)
+        } finally {
+          acting.current = false
+          if (mounted.current) setAction('')
+        }
+      }
+      const button = (label, onClick, disabled = false) => el('button', {
+        type: 'button', className: 'cm-btn small', onClick, disabled: !!action || disabled,
+      }, label)
+      const canDisconnect = connected || phase === 'expired' || phase === 'failed'
+      return el('div', { className: 'cm-field', 'data-scnet-web': phase },
+        !connected && !pending && el('p', { className: 'cm-note' }, text(
+          '将在运行 DSH 的电脑上打开专用 Edge 或 Chrome 窗口。请仅在 SCNet 官网登录，打开「模型服务 → Token Plan」。插件会自动读取用量并关闭窗口。登录状态保存在该电脑的独立浏览器配置中，断开连接即可清除。',
+          'A dedicated Edge or Chrome window will open on the computer running DSH. Sign in only on the SCNet website and open Model Services → Token Plan. The plugin reads usage and closes the window automatically. Disconnect to clear the sign-in saved in a separate browser profile on that computer.')),
+        el('div', { className: 'cm-account-actions' },
+          pending ? el(Fragment, null,
+            el('span', { className: 'cm-note', role: 'status' }, text('请在官网完成登录并打开「模型服务 → Token Plan」。', 'Finish signing in on SCNet and open Model Services → Token Plan.')),
+            button(text('取消登录', 'Cancel sign-in'), () => run('cancel')))
+          : connected ? el('span', { className: 'cm-note', role: 'status' }, phase === 'refreshing'
+            ? text('正在读取 SCNet 账号用量…', 'Reading SCNet account usage…')
+            : text('已连接 SCNet', 'Connected to SCNet'))
+          : button(text('登录 SCNet 查用量', 'Sign in to SCNet to check usage'), () => run('login'), !ready || busy),
+          canDisconnect && (confirm ? el(Fragment, null,
+            el('span', { className: 'cm-note' }, text('断开后会清除此电脑上专用浏览器的 SCNet 登录状态。', 'Disconnecting clears the SCNet sign-in from the dedicated browser profile on the DSH computer.')),
+            button(text('确认断开', 'Confirm disconnect'), () => run('disconnect'), busy),
+            button(text('取消', 'Cancel'), () => setConfirm(false)))
+          : button(text('断开连接', 'Disconnect'), () => setConfirm(true), busy || phase === 'refreshing'))),
+        error && error !== live.message && el('p', { className: 'cm-msg err', role: 'alert' }, error))
+    }
+
+    function ScnetProviderField({ config, setPlan, state }) {
+      const en = resolveLocale(state.config) === 'en'
+      const label = en ? 'Custom provider for the primary SCNet account' : 'SCNet 主账号的自定义渠道'
+      const providers = new Set(config.localProvider ? [config.localProvider] : [])
+      const routes = state.codingPlans?.scnet?.scnetRoutes ?? {}
+      const reserved = new Set([...(config.localAccounts ?? []), ...(state.config.codingPlans?.qwen?.localAccounts ?? [])].map(row => row.provider))
+      const detected = (routes.plans ?? []).filter(id => !reserved.has(id))
+      const conflicts = (routes.unknown ?? []).filter(id => {
+        const owner = helpers.planProviderIdOfLocal?.(id, state.config)
+        return !reserved.has(id) && owner && owner !== 'scnet'
+      })
+      const candidates = (routes.unknown ?? []).filter(id => !reserved.has(id) && !conflicts.includes(id))
+      for (const id of candidates) providers.add(id)
+      for (const key of Object.keys(state.total?.byProviderModel ?? {})) {
+        const sep = key.indexOf(':')
+        if (sep < 1 || sep > 128) continue
+        const provider = key.slice(0, sep)
+        const billing = state.config.planBilling
+        if (reserved.has(provider) || routes.payg?.includes(provider) || detected.includes(provider)
+          || helpers.planProviderIdOfLocal?.(provider, state.config, key.slice(sep + 1))
+          || (billing?.models?.[key] ?? billing?.providers?.[provider]) === 'api') continue
+        providers.add(provider)
+      }
+      return el('div', { className: 'cm-field' },
+        el('label', null, label),
+        detected.length > 0 && el('p', { className: 'cm-note' },
+          (en ? 'Detected Token Plan routes · ' : '已识别套餐渠道 · ') + detected.join(', ')),
+        conflicts.length > 0 && el('p', { className: 'cm-note' }, conflicts.join(', ') + (en
+          ? ' matches another plan. Assign SCNet by model under Usage.'
+          : ' 与其他套餐同名，请在「用量 → 按模型统计」中指定 SCNet。')),
+        el('select', { className: 'cm-input', 'aria-label': label, value: config.localProvider ?? '',
+          onChange: e => setPlan('localProvider', e.target.value) },
+          el('option', { value: '' }, en ? 'Use recognized providers only' : '仅使用已识别的渠道'),
+          ...[...providers].sort().map(id => el('option', { key: id, value: id },
+            candidates.includes(id) ? id + (en ? ' · Check SCNet account' : ' · 请确认 SCNet 账号') : id))),
+        el('p', { className: 'cm-note' }, en
+          ? 'Select a provider used only for this subscription. This adds it to the local estimate without changing billing. For shared providers, assign each model under Usage. Explicit API calls are excluded.'
+          : '只选此订阅专用的渠道。选择后会计入本地额度估算，账本计费方式保持不变。混用渠道请在「用量 → 按模型统计」中分别指定套餐。明确标为 API 的调用不计入。'))
+    }
+
     function LocalPlanAccounts({ config, setPlan, state }) {
       const rows = config.localAccounts ?? []
       const en = resolveLocale(state.config) === 'en'
@@ -470,7 +635,7 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
         ...[[en ? 'Account name' : '账号名称', name, setName, 'text'], [en ? 'DSH provider ID' : 'DSH 渠道 ID', provider, setProvider, 'text'],
           [en ? 'Plan credits' : '套餐总 Credits', limit, setLimit, 'number'], [en ? 'Cycle start (optional)' : '周期开始日期（可选）', start, setStart, 'date']].map(([label, value, set, type]) =>
             el('label', { key: label }, label, el('input', { className: 'cm-input', type, maxLength: 128, value, onChange: e => set(e.target.value) }))),
-        el('button', { className: 'cm-btn small', type: 'button', disabled: !name.trim() || !provider.trim() || provider.includes(':') || !(Number(limit) > 0) || rows.length >= 10 || rows.some(row => row.provider === provider.trim()),
+        el('button', { className: 'cm-btn small', type: 'button', disabled: !name.trim() || !provider.trim() || provider.includes(':') || !(Number(limit) > 0) || rows.length >= 10 || provider.trim() === config.localProvider || rows.some(row => row.provider === provider.trim()),
           onClick: () => {
             setPlan('localAccounts', [...rows, { id: crypto.randomUUID(), enabled: true, label: name.trim(), provider: provider.trim(), planCredits: Number(limit), planStart: start }])
             setName(''); setProvider(''); setLimit(''); setStart('')
@@ -484,7 +649,8 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
         el('button', { type: 'button', className: 'cm-btn small', disabled: busy, onClick: refresh }, t('refreshCodingPlan')),
         row.status === 'ok' ? codingPlanWindowEntries(row.windows, planId, config).map(([name, win]) =>
           quotaWindowRow(t, codingPlanWindowLabel(name, t), win, barDirectionOf(config, planId === 'go' ? 'go' : 'plan'), false, name))
-          : el('p', { className: 'cm-note' }, row.message || t('codingPlanNotQueried')),
+          : row.message && el('p', { className: 'cm-note' }, row.message),
+        planId === 'scnet' && row.status === 'ok' && row.message && el('p', { className: 'cm-note' }, row.message),
         msg?.text && el('p', { className: 'cm-note' }, msg.text))
     }
 
@@ -613,7 +779,7 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
         return [(en ? 'Monthly fee ' : '月费 ') + money(payback?.fee ?? feeEntry.monthlyFee, payback?.currency ?? feeEntry.feeCurrency), used, full].filter(Boolean).join(' · ')
       })()) : null
       const statusNode = enabled === false
-        ? el('p', { className: 'cm-note' }, (resolveLocale(state.config) === 'en' ? 'Disabled. Enable it to query this vendor\'s coding plan quota on the refresh interval and show it here.' : '未启用。开启后将按刷新间隔查询该厂商的 coding plan 额度并显示在这里。'))
+        ? null
         : live.status === 'ok'
           ? el('div', { className: 'cm-go-list' },
             live.message ? el('p', { className: 'cm-note' }, live.message) : null,
@@ -628,18 +794,27 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
                   direction: barDirectionOf(config, 'plan'),
                 })
                 : codingPlanWindowEntries(windows, planId, config).map(([name, win]) => quotaWindowRow(t, codingPlanWindowLabel(name, t), win, barDirectionOf(config, 'plan'), false, name)))
-              : el('div', { className: 'cm-bal-line' }, t('codingPlanNotQueried')),
-            el('div', { className: 'cm-go-time' }, t('goQuotaFetchedAt', {
-              time: live.fetchedAt > 0 ? new Date(live.fetchedAt).toLocaleTimeString() : '—',
+              : null,
+            live.fetchedAt > 0 && el('div', { className: 'cm-go-time' }, t('goQuotaFetchedAt', {
+              time: new Date(live.fetchedAt).toLocaleTimeString(),
             })))
           : live.status === 'error'
             ? el('div', { className: 'cm-bal-line err' }, live.message || t('unknownError'))
             : live.status === 'loading' ? el('div', { className: 'cm-bal-line' }, t('refreshing'))
             : live.status === 'off' && live.message
               ? el('p', { className: 'cm-note' }, live.message)
-              : el('div', { className: 'cm-bal-line' }, t('codingPlanNotQueried'))
+              : null
       const configNode = el(Fragment, null,
         modelGo && el(ModelGoConnection, { en, live, t, api, tenantId: cfgEntry.tenantId, setPlan }),
+        planId === 'scnet' && el(Fragment, null,
+          el('div', { className: 'cm-field' },
+            cfgEntry.useScnetPlan === true && el('label', { className: 'cm-check' },
+              el('input', { type: 'checkbox', checked: true, onChange: () => setPlan('useScnetPlan', false) }),
+              en ? 'Use legacy dsh-scnet-plan source' : '使用旧版 dsh-scnet-plan 来源'),
+            el('p', { className: 'cm-note' },
+              el('a', { href: 'https://www.scnet.cn/ui/console/index.html#/llm/token-plan', target: '_blank', rel: 'noopener noreferrer' },
+                en ? 'View SCNet subscription ↗' : '查看 SCNet 套餐 ↗'))),
+          el(ScnetProviderField, { config: cfgEntry, setPlan, state })),
         ['qwen', 'scnet'].includes(planId) ? el(LocalPlanAccounts, { config: cfgEntry, setPlan, state }) : null,
         ['workbuddy', 'trae'].includes(planId) ? el('label', { className: 'cm-field' }, el('input', { type: 'checkbox', checked: cfgEntry.showAccountQuotas === true,
           onChange: e => setPlan('showAccountQuotas', e.target.checked) }), resolveLocale(config) === 'en' ? 'Show each account reported by the connector' : '分别显示连接插件提供的各账号额度') : null,
@@ -788,7 +963,9 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
                   setQwenNewRateModel('')
                 }, disabled: qwenNewRateModel.trim().length === 0 }, t('qwenRatesAdd'))))
               : null,
-            el('p', { className: 'cm-note' }, t(planId === 'qwen' ? 'qwenLocalNote' : 'scnetLocalNote')))
+            el('p', { className: 'cm-note' }, planId === 'qwen' ? t('qwenLocalNote') : en
+              ? 'Without an account reading, the card uses a valid snapshot from the last 24 hours, then this ledger. The limit and start date above apply to local estimates.'
+              : '未获取到账号用量时，依次使用 24 小时内的有效快照、本地账本估算。上方额度和起始日用于本地估算。'))
           // 火山 Agent Plan(issue #660):与 Coding Plan 同账号、共用同一组 AK/SK,这里没有独立凭据输入框。
           : planId === 'qwen' || modelGo ? null : planId === 'volcengine-agent'
             ? el('p', { className: 'cm-note', 'data-cm-plan-shared-key': planId }, (resolveLocale(state.config) === 'en' ? 'Enter the shared keys on the Volcano Ark Coding Plan card. Agent Plan reads its own quota from open.volcengineapi.com (GetAFPUsage).' : '请在火山方舟 Coding Plan 卡上填写共用的密钥。Agent Plan 通过 open.volcengineapi.com 的 GetAFPUsage 接口单独查询额度。'))
@@ -841,13 +1018,16 @@ window.__ModuleLoader__.load({ id: 'dsh-cost-meter', chunk: 'client.plan-account
                 : '登录 console.bce.baidu.com，打开 Token Plan 页面，在浏览器网络面板找到 tokenPlanPersonal/resource，复制完整 Cookie 请求头。支持个人版积分制与 Token 制套餐，不含加油包；API Key 不用于额度查询。') : null))
       return el(QuotaCard, {
         onHide: props.onHide, display: cfgEntry.display, onSidebar: value => setPlan('display', value),
-        planId, targeted: props.targeted, priceAction: props.priceAction,
+        planId, targeted: props.targeted, priceAction: props.priceAction, modelSetup: props.modelSetup,
         heading: modelGo ? el('span', { className: 'cm-mg-name', lang: en ? 'en' : 'zh' },
           el('span', { className: 'cm-mg-brand' }, modelGoLogo && el('img', { src: modelGoLogo, width: 23, height: 16, alt: '' }), 'ModelGo'),
           el('span', { className: 'cm-mg-sponsor' }, en ? 'Sponsored' : '赞助')) : undefined,
-        name: t(labelKey), enabled, saved: config.codingPlans?.[planId], busy, open, errorMsg: msg?.text === live.message ? null : msg,
+        name: t(labelKey), enabled, saved: config.codingPlans?.[planId], open, errorMsg: msg?.text === live.message ? null : msg,
+        busy: busy || planId === 'scnet' && ['pending', 'refreshing'].includes(live.scnetWeb),
         statusNode: modelGo ? el(Fragment, null, el(ModelGoOffer, { en }), enabled && statusNode)
-          : el(Fragment, null, feeNode, live.accountQuotas?.length ? el(Fragment, null, el('strong', null, live.accountLabel), statusNode,
+          : el(Fragment, null, feeNode,
+            planId === 'scnet' && enabled && el(ScnetConsole, { api, live, en, busy, ready: config.codingPlans?.scnet?.enabled === true }),
+            live.accountQuotas?.length ? el(Fragment, null, el('strong', null, live.accountLabel), statusNode,
             ...live.accountQuotas.map(row => el(AccountQuotaRow, { key: row.accountId, row, planId, api, t, config }))) : statusNode), configNode,
         onToggle: value => {
           if (modelGo && value && !live.keyConfigured) setOpen(true)
