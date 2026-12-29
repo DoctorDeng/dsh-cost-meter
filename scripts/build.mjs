@@ -19,6 +19,7 @@ import { brotliCompressSync, constants } from 'node:zlib'
 import { transform, build } from 'esbuild'
 import { runInNewContext } from 'node:vm'
 import assert from 'node:assert/strict'
+import { buildLanguagePacks, includeLanguageChoices, includeLocales } from './build-locales.mjs'
 import { javascriptLiteral } from './javascript-literal.mjs'
 import { withClientRegistration } from './client-registration.mjs'
 import { SUBSCRIPTION_CATALOG } from '../lib/subscription-catalog.js'
@@ -120,6 +121,8 @@ src = src.replace('/* QWEN_CREDIT_RATES_SOURCE */', () => readFileSync(resolve(p
 const messagesMatch = src.match(/const MESSAGES = (\{[\s\S]*?\n    \})\s*\n/)
 if (!messagesMatch) throw new Error('client messages source not found')
 const messages = runInNewContext(`(${messagesMatch[1]})`, Object.create(null), { timeout: 1000 })
+buildLanguagePacks(projectRoot, messages)
+src = includeLocales(src)
 const messageKeys = [...new Set(Object.values(messages).flatMap(dict => Object.keys(dict)))]
 // One separator replaces the quotes/commas around each key and translation.
 // Pick an unused ASCII character and round-trip the complete dictionaries before
@@ -243,6 +246,10 @@ for (const pattern of [/(?<=:)[^;{}]+(?=[;{}])/g, /:(?:hover|focus-visible|first
     if (phrase.length > 4 && !phrase.includes('~')) cssCounts.set(phrase, compactCss.split(phrase).length - 1)
   }
 }
+// Component suffixes recur after the shared .cm- prefix has been packed.
+for (const [part] of compactCss.matchAll(/[a-z][a-z-]{3,}/g)) {
+  if (!cssCounts.has(part)) cssCounts.set(part, compactCss.split(part).length - 1)
+}
 const cssCandidates = [...cssCounts].filter(([, count]) => count >= 2).sort((a, b) =>
   (Buffer.byteLength(b[0]) - 2) * (b[1] - 1) - (Buffer.byteLength(a[0]) - 2) * (a[1] - 1) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
 const cssPhrases = [], cssTokenBase = 0x0180, cssTokenCount = 384
@@ -327,6 +334,7 @@ for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'comm
     source = source.replace('/* DISPLAY_NATIVE_SOURCE */', readFileSync(resolve(projectRoot, 'src/display/native.js'), 'utf8'))
     source = source.replace('/* DISPLAY_APPEARANCE_SOURCE */', readFileSync(resolve(projectRoot, 'src/display/appearance.js'), 'utf8'))
     for (const part of ['parts', 'sidebar', 'controls', 'examples']) source = source.replace(`/* DISPLAY_${part.toUpperCase()}_SOURCE */`, readFileSync(resolve(projectRoot, `src/display/${part}.js`), 'utf8'))
+    source = includeLanguageChoices(source)
     const styles = await transform(readFileSync(resolve(projectRoot, 'src/display/preview.css'), 'utf8'), { loader: 'css', minify: true })
     source = source.replace("'DISPLAY_STYLE_SOURCE'", () => javascriptLiteral(styles.code))
   }

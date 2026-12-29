@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.9.140] - 2026-12-28
+
+- 费用界面新增俄语、繁体中文等 28 种语言，共 30 种。可跟随 DSH 或手动选择，新增语言包随插件安装，按需加载。缺少译文时显示英文。详见[更新说明](docs/release-notes/v1.9.140.md)。
+- 感谢 [@VallCrouge](https://github.com/VallCrouge) 在 [讨论 #768](https://github.com/Han-1413141/dsh-cost-meter/discussions/768) 提议支持俄语，并提供 568 条主界面文案、1,591 条内联文案以及插件标题、简介、软件包说明和 DSHHub 摘要的俄语译稿。其他新增语言由项目另行整理。
+- Thank you to [@VallCrouge](https://github.com/VallCrouge) for proposing Russian support in [Discussion #768](https://github.com/Han-1413141/dsh-cost-meter/discussions/768) and supplying Russian translations for 568 main UI strings, 1,591 inline strings, the plugin title and description, and the package and registry descriptions. The project prepared the other new languages separately.
+
+## [1.9.139] - 2026-12-28
+
+- 登录 DeepSeek 官方账号后，「费用 → 概览」默认汇总全部项目的 API Key 费用。使用费用卡片右上方的下拉框，可切换到单个项目或本机 DSH。感谢 [@gaimanjing](https://github.com/gaimanjing) 在 [#764](https://github.com/Han-1413141/dsh-cost-meter/issues/764) 报告自定义项目费用缺失并提出跨项目汇总需求。
+- 将「渠道计费方式」移至「价格 → 同步与规则」，精简概览说明。会话、预算和侧栏仍按本机账本统计。详见[更新说明](docs/release-notes/v1.9.139.md)。
+
 ## [1.9.137] - 2026-12-28
 
 - 修复启动时补齐长会话标题可能耗尽内存的问题。只缺标题时逐行读取，保留最后一条非空标题。重建用量时限制计费记录占用，无法完整读取的会话不会只导入搜索费等部分用量。感谢 [@A13788899580](https://github.com/A13788899580) 在 [#761](https://github.com/Han-1413141/dsh-cost-meter/issues/761) 提供崩溃时间、日志规模、账本缺项及读取路径的排查线索。
