@@ -43,7 +43,7 @@ const context = vm.createContext({ Date: Clock, URL, navigator: { language: 'en'
 })
 const source = readdirSync(new URL('../src/client/', import.meta.url)).filter(name => name.endsWith('.js')).sort()
   .map(name => readFileSync(new URL('../src/client/' + name, import.meta.url), 'utf8')).join('')
-vm.runInContext(source.replace('exports.apply = apply', 'exports.test = { parseConfig, renderSidebarFooter, BillingStatistics, loadSidebarIcons, rechargeLinkEl, useBalancePrivacy, peakConfigForState, peakView, CODING_PLAN_ROWS }; exports.apply = apply'), context)
+vm.runInContext(source.replace('exports.apply = apply', 'exports.test = { parseConfig, parseState, renderSidebarFooter, BillingStatistics, loadSidebarIcons, rechargeLinkEl, useBalancePrivacy, peakConfigForState, peakView, CODING_PLAN_ROWS }; exports.apply = apply'), context)
 const require = name => name === 'react' ? React : { Tooltip: 'tooltip' }
 let chunk
 require.async = async path => {
@@ -63,8 +63,11 @@ const today = { ...zeroDay(), cost: 10, apiCost: 4, calls: 3, input: 100,
   byProviderModel: { 'route:claude-opus': { cost: 6, apiCost: 3, calls: 2, costCny: 20, apiCostCny: 12, costEur: 5, apiCostEur: 2 } } }
 const state = { config, today, month: zeroDay(), total: zeroDay(), codingPlans: {},
   goQuota: { status: 'ok', rolling: { percent: 20 } }, balance: { status: 'ok', totalBalance: 20, currency: 'USD' } }
-const normal = core.renderSidebarFooter({ ...state, config: { ...config, sidebarStyle: 'standard' } }, true)
-const icons = core.renderSidebarFooter(state, true)
+// fork:标准宽栏默认把今日/余额/峰谷合并成一张卡;这里开启「今日与余额同行」让两种风格都保留上游独立节点,
+// 以便继续校验 icons 只改变呈现、不改变组件类型/数据/顺序/回调。
+const compareConfig = { ...config, sidebarTodayBalanceInline: true }
+const normal = core.renderSidebarFooter({ ...state, config: { ...compareConfig, sidebarStyle: 'standard' } }, true)
+const icons = core.renderSidebarFooter({ ...state, config: compareConfig }, true)
 assert.equal(icons.props.className, normal.props.className, 'same upstream footer wrapper, no new host layout coupling')
 const loader = icons.children[0]
 assert.equal(loader.type, core.BillingStatistics)
@@ -127,6 +130,80 @@ for (const trigger of planTriggers) {
 }
 const tree = Component({ ...loader.props, preview: true })
 assert.ok(walk(tree).some(node => node.props.className === 'cm-icons-row'))
+// Exercise the shipped chunk through the real footer wiring, without reading accounts.
+function quotaButton(key, data, settings = {}, session) {
+  const view = { ...allPlansState, ...data, config: { ...allPlansState.config, locale: 'en', ...settings } }
+  const props = core.renderSidebarFooter(view, true, undefined, true, undefined, true, false, session).children[0].props
+  const button = walk(Component(props)).find(node => node.props['data-cm-icon-key'] === key)
+  assert.ok(button, key)
+  assert.equal(button.props.title, button.props['aria-label'])
+  const glyph = button.children[0]
+  const circle = walk(glyph.type(glyph.props)).find(node => node.props.className === 'cm-icons-progress')
+  return { arc: circle?.props.strokeDasharray, title: button.props.title, warning: button.props['data-unavailable'] }
+}
+const snapshot = windows => ({ status: 'ok', windows })
+const quota = { weekly: { percent: 28.4 }, fiveHour: { percent: 11 } }
+for (const { id } of core.CODING_PLAN_ROWS) {
+  const { arc, title } = quotaButton('plan:' + id, { codingPlans: { [id]: snapshot(quota) } })
+  assert.equal(arc, '71.6 100', id)
+  assert.match(title, /71\.60% remaining.*5h 89\.00% remaining/)
+}
+const codexPreview = { displayPreviewCodex: snapshot({ five: { percent: 80 }, weekly: { percent: 0 } }) }
+assert.equal(quotaButton('codex', codexPreview).arc, '100 100')
+assert.match(quotaButton('codex', codexPreview, { locale: 'zh' }).title, /周 剩余 100\.00%.*5h 剩余 20\.00%/)
+assert.equal(quotaButton('codex', { displayPreviewCodex: snapshot({ five: { percent: 100 } }) }).arc, '0 100')
+assert.equal(quotaButton('codex', codexPreview, { sidebarTextOnly: true }).arc, undefined)
+const go = { goQuota: { status: 'ok', rolling: { percent: 12 }, monthly: { percent: 33 }, weekly: { percent: 75 } } }
+assert.equal(quotaButton('go', go).arc, '25 100')
+assert.match(quotaButton('go', go).title, /25\.00% remaining.*67\.00% remaining.*5h 88\.00% remaining/)
+const planIcon = row => quotaButton('plan:anthropic', { codingPlans: { anthropic: row } })
+for (const name of ['weekly', 'seven_day', '7d', 'core_week', 'week']) {
+  assert.equal(planIcon(snapshot({ five_hour: { percent: 41 }, [name]: { percent: 90 } })).arc, '10 100')
+}
+assert.equal(planIcon(snapshot({ '5h': { percent: 25 }, daily: { percent: 22 }, monthly: { percent: 12 } })).arc, '88 100')
+assert.equal(planIcon(snapshot({ '5h': { percent: 25 }, daily: { percent: 22 } })).arc, '78 100')
+assert.equal(planIcon(snapshot({ '7d': { unlimited: true, percent: 0 }, '5h': { percent: 25 } })).arc, '75 100')
+assert.equal(planIcon(snapshot({ balance: { text: '$100' }, weekly: { percent: NaN } })).arc, undefined)
+assert.equal(planIcon({ ...snapshot(quota), status: 'error' }).arc, undefined)
+const secondary = snapshot({ weekly: { percent: 39 } })
+assert.equal(planIcon({ ...snapshot(quota), accountQuotas: [secondary] }).arc, '71.6 100')
+assert.match(planIcon({ status: 'off', accountQuotas: [secondary] }).title, /2\/2.*61\.00% remaining/)
+const gateway = (accounts, status = 'ok', session) => quotaButton('gateway:demo', {
+  gatewayQuotas: [{ id: 'demo', status, accounts }],
+}, { gatewayQuotas: { sources: [{ id: 'demo', type: 'magpie', display: 'sidebar', label: 'Gateway' }] } }, session)
+const first = { id: 'a', status: 'ok', provider: 'kimi', windows: [{ id: 'rolling', percent: 21 }, { id: 'pool', periodHours: 168, percent: 37 }] }
+const second = { id: 'b', status: 'ok', provider: 'codex', windows: [], credits: { remaining: 8, limit: 10 } }
+assert.equal(gateway([first, second]).arc, '63 100')
+assert.equal(gateway([first, second], 'ok', { provider: 'codex' }).arc, '80 100')
+assert.equal(gateway([{ ...second, credits: { remaining: 9 } }]).arc, undefined)
+const textOnly = { ...second, windows: [{ id: 'balance', label: 'Balance', text: 'CNY 10' }] }
+assert.equal(gateway([textOnly]).arc, undefined, 'hidden credit window must not leak via the icon when only text is visible')
+assert.equal(gateway([first], 'stale').arc, undefined)
+assert.equal(gateway([first], 'stale').warning, true)
+assert.equal(quotaButton('budget', { budgetUsed: 12 }, { budget: { enabled: true, amount: 48 }, exchangeRate: 2 }).arc, '50 100')
+const customData = { customBalances: [{ index: 0, status: 'ok', remaining: 7, maxBudget: 20, unit: 'CREDITS' }] }
+const customSettings = { customBalances: [{ enabled: true, display: 'sidebar', unit: 'CREDITS' }], balance: { quickHide: true, budgetCap: 50 } }
+assert.equal(quotaButton('customBalance', customData, customSettings).arc, '35 100')
+// The host parser keeps card defaults; icons must not turn them into measured percentages.
+const day = { ...zeroDay(), date: '2026-11-16', sessions: [] }
+const parsed = data => core.parseState({ today: day, month: day, total: day, config: wire, ...data }, 'state')
+for (const weekly of [{}, { percent: null }, { percent: 0, unlimited: true }, { percent: 0 }]) {
+  const data = parsed({ goQuota: { ...go.goQuota, weekly, monthly: { percent: 75 } } })
+  assert.equal(quotaButton('go', data).arc, weekly.percent === 0 && !weekly.unlimited ? '100 100' : '25 100')
+}
+const parsedGateway = parsed({ gatewayQuotas: [{ id: 'demo', status: 'ok', accounts: [{ ...first,
+  windows: [{ id: 'weekly', unlimited: true, percent: 0 }, { id: 'daily', percent: 70 }] }] }] })
+assert.equal(gateway(parsedGateway.gatewayQuotas[0].accounts).arc, '30 100')
+const noReadings = parsed({ balance: { status: 'ok', currency: 'USD' }, customBalances: [{ index: 0, status: 'ok', maxBudget: 20 }] })
+assert.equal(quotaButton('customBalance', noReadings, customSettings).arc, undefined)
+const capped = { balance: { ...config.balance, budgetCap: 50 }, peakNotice: false }
+assert.equal(quotaButton('balance', noReadings, capped).arc, undefined)
+assert.equal(quotaButton('balance', parsed({ balance: { status: 'ok', totalBalance: 0 } }), capped).arc, '0 100')
+context.window.localStorage = { getItem: key => key === 'cm.balance.hidden.custom-0' ? '1' : null }
+const masked = quotaButton('customBalance', customData, customSettings)
+assert.equal(masked.arc, undefined)
+assert.doesNotMatch(masked.title, /35\.00%/)
+delete context.window.localStorage
 // The peak indicator merges into the DeepSeek balance icon, so buttons = nodes - merged members.
 const mergedCount = loader.props.nodes.filter(node => String(node.key).startsWith('peak')).length
 assert.equal(walk(tree).filter(node => node.type === 'button' && node.props['data-cm-icon-key']).length, loader.props.nodes.length - mergedCount)
@@ -138,7 +215,8 @@ for (const metric of ['cost', 'tokens', 'both']) {
   // Scope to the today button: the balance icon now also renders a persistent amount.
   const todayTrigger = walk(iconTree).find(node => node.type === 'button' && node.props['data-cm-icon-key'] === 'today')
   const summary = todayTrigger.children.find(node => node?.props?.className === 'cm-icons-amount')
-  const upstream = core.renderSidebarFooter({ ...state, config: { ...c, sidebarStyle: 'standard' } }, true)
+  // fork:标准宽栏默认只有合并卡;开启同行后上游独立 today 节点才存在。
+  const upstream = core.renderSidebarFooter({ ...state, config: { ...c, sidebarTodayBalanceInline: true, sidebarStyle: 'standard' } }, true)
   const todayNode = upstream.children.find(node => node.key === 'today')
   const todayBody = todayNode.type(todayNode.props)
   assert.ok(summary)
@@ -233,9 +311,18 @@ for (const currency of ['USD', 'CNY', 'EUR', 'JPY', 'GBP']) {
   // Reuse the same frozen-FX API/Plan semantics for the optional Claude share indicator.
   const amountOf = (bucket, c) => currency === 'CNY' ? bucket[c.showTotalWithPlan ? 'costCny' : 'apiCostCny'] ?? 0
     : currency === 'EUR' ? bucket[c.showTotalWithPlan ? 'costEur' : 'apiCostEur'] ?? 0 : bucket[c.showTotalWithPlan ? 'cost' : 'apiCost'] ?? 0
-  const result = claudeShare(today, { currency }, amountOf)
+  const result = claudeShare(today, { currency, showTotalWithPlan: true }, amountOf, 'api')
   assert.equal(result.percent, currency === 'CNY' ? 30 : currency === 'EUR' ? 25 : 75)
 }
+const planOnly = { cost: 10, apiCost: 0, byProviderModel: { 'route:claude-opus': { cost: 10, apiCost: 0 } } }
+const valueOf = (row, config) => config.showTotalWithPlan ? row.cost : row.apiCost
+assert.deepEqual(claudeShare(planOnly, {}, valueOf, 'plan'), { amount: 10, percent: 100 })
+assert.equal(claudeShare(planOnly, {}, valueOf, 'api'), null)
+const mixedCosts = { cost: 10, apiCost: 1, byProviderModel: { 'a:claude': { cost: 1, apiCost: 1 }, 'b:plan': { cost: 9, apiCost: 0 } } }
+assert.deepEqual(claudeShare(mixedCosts, {}, valueOf, 'total'), { amount: 1, percent: 10 })
+assert.deepEqual(claudeShare(mixedCosts, {}, valueOf, 'api'), { amount: 1, percent: 100 })
+assert.deepEqual(claudeShare(planOnly, {}, valueOf, 'total'), { amount: 10, percent: 100 })
+assert.equal(claudeShare(planOnly, { modelStatistics: { 'route:claude-opus': { today: false } } }, valueOf, 'plan'), null)
 const style = readFileSync(new URL('../src/sidebar-icons/style.css', import.meta.url), 'utf8')
 assert.doesNotMatch(style, /dbt-|_footArea|_settingsArea|sidebar\.settings|:has\(/, 'no new host/sibling layout selectors')
 assert.doesNotMatch(readFileSync(new URL('../src/sidebar-icons/index.js', import.meta.url), 'utf8'), /['"]\/favicon|document\.head|setInterval|fetch\(/)
@@ -310,6 +397,9 @@ function iconsForProvider(provider, config = peakConfig, defaultProvider) {
 }
 const deepSeekIcons = iconsForProvider('llm-deepseek-account')
 assert.deepEqual(deepSeekIcons.keys, ['balance'])
+const withCap = { ...peakConfig, balance: { ...peakConfig.balance, budgetCap: 50 } }
+assert.equal(iconsForProvider('llm-deepseek-account', withCap).triggers[0].children[0].props.percent,
+  deepSeekIcons.triggers[0].children[0].props.percent, 'peak wins over balance percentage')
 assert.ok(deepSeekIcons.triggers[0].children[0].props.tone, 'a single icon actually carries the peak ring')
 const providers = { ...peakConfig.prices.providers, openai: { models: {} },
   relay: { models: {}, peakSchedule: 'daily', peakWindows: [{ start: 1, end: 3 }] },
@@ -343,6 +433,7 @@ assert.equal(ollamaIcons.phase.nextAtMs, Date.parse('2026-11-16T12:00:00Z'), 'ex
 assert.equal(channelConfig.prices.providers['ollama-cloud'].peakHolidays, undefined, 'no saved override is rewritten')
 assert.deepEqual(core.peakView(core.peakConfigForState({ config: channelConfig }, 'ollama-cloud'), now), deepSeekIcons.phase, 'existing resolver inputs for non-Icons layouts and alerts remain unchanged')
 const alwaysOff = iconsForProvider('always-off', channelConfig)
+assert.equal(iconsForProvider('always-off', { ...channelConfig, balance: withCap.balance }).triggers[0].children[0].props.percent, 40)
 assert.equal(alwaysOff.phase, null, 'an explicit calendar without a transition does not fall back')
 assert.deepEqual(alwaysOff.keys, ['balance'])
 assert.equal(alwaysOff.triggers[0].children[0].props.tone, null)

@@ -62,9 +62,11 @@ assert.equal(nodes(inspect('balance')).some(node => node.children.includes('bala
 control(inspect('balance'), 'balanceBudgetCapLabel').props.onChange(null)
 assert.equal(config.balance.budgetCap, null)
 config.balance.showProgressBar = false
-const sidebarWideOptions = ['today-balance-inline', 'sidebar-text-only', 'sidebar-focus-provider', 'sidebar-magpie-overview']
+const sidebarWideOptions = ['today-balance-inline', 'sidebar-text-only', 'sidebar-hide-borders', 'sidebar-focus-provider', 'sidebar-magpie-overview']
 assert.equal(config.sidebarMagpieOverview, false)
 for (const checked of [true, false]) {
+  control(inspect('plan'), 'Hide sidebar card borders and dividers').props.onChange({ target: { checked } })
+  assert.equal(config.sidebarHideBorders, checked)
   control(inspect('plan'), 'Show all Magpie providers in the entry popover').props.onChange({ target: { checked } })
   assert.equal(config.sidebarMagpieOverview, checked)
 }
@@ -77,6 +79,13 @@ control(inspect('plan'), 'Plan quota style').props.onChange({ target: { value: '
 assert.equal(config.planQuotaStyle, 'gauge')
 control(inspect('plan'), 'Plan quota style').props.onChange({ target: { value: 'bars' } })
 assert.equal(config.planQuotaStyle, 'bars')
+assert.equal(control(inspect('plan'), 'Plan balance decimal places').props.value, 2)
+control(inspect('plan'), 'Plan balance currency').props.onChange({ target: { value: 'CNY' } })
+assert.equal(control(inspect('strip-plans'), 'Plan balance currency').props.value, 'CNY')
+control(inspect('strip-plans'), 'Plan balance decimal places').props.onChange({ target: { value: '0' } })
+assert.equal(control(inspect('plan'), 'Plan balance decimal places').props.value, 0)
+assert.equal(config.balance.currency, 'auto')
+assert.equal(config.decimals, 4)
 let tree = inspect('plan')
 control(tree, 'Placement').props.onChange({ target: { value: 'sidebar' } })
 assert.equal(config.codingPlans.minimax.display, 'sidebar')
@@ -98,12 +107,44 @@ nodes(inspect('plan')).find(node => node.type === 'button' && node.children.incl
 assert.equal(navigated, 'kimi', 'navigation targets the selected account')
 const budget = nodes(inspect('budget'))
 assert.ok(!budget.some(node => node.type === 'span' && node.children.includes('Show today’s usage')), 'today visibility belongs to its own component')
-assert.equal(nodes(inspect('today')).filter(node => node.type === 'input' && node.props.type === 'checkbox' && !sidebarWideOptions.includes(node.props['data-display-option'])).length, 2, 'today has separate cost and token format switches')
-control(inspect('today'), 'sidebarTodayTokens').props.onChange({ target: { checked: true } })
+const todaySwitch = label => control(inspect('today'), label).props
+const changeToday = (label, checked) => todaySwitch(label).onChange({ target: { checked } })
+assert.equal(nodes(inspect('today')).filter(node => node.type === 'input' && node.props.type === 'checkbox' && !sidebarWideOptions.includes(node.props['data-display-option'])).length, 4)
+const checkedToday = () => ['API cost', 'Plan equivalent', 'Token usage', 'Blended rate'].map(label => todaySwitch(label).checked)
+assert.deepEqual(checkedToday(), [true, true, true, false], 'the rate is opt-in')
+assert.equal(todaySwitch('Token units').value, 'compact')
+for (const value of ['chinese', 'compact']) {
+  todaySwitch('Token units').onChange({ target: { value } })
+  assert.equal(config.sidebarTokenUnit, value)
+  assert.equal(todaySwitch('Token units').value, value)
+  assert.deepEqual(checkedToday(), [true, true, true, false], 'changing units leaves the selection intact')
+}
+set({ sidebarTodayMetric: 'tokens' })
+assert.deepEqual(checkedToday(), [false, false, true, false])
+set({ sidebarTodayMetric: 'cost' })
+assert.deepEqual(checkedToday(), [true, true, false, false], 'preserve an existing cost-only preference')
+changeToday('Token usage', true)
+assert.deepEqual(config.sidebarTodayFields, ['api', 'plan', 'tokens'])
+changeToday('Blended rate', true)
+assert.deepEqual(config.sidebarTodayFields, ['api', 'plan', 'tokens', 'rate'])
 assert.equal(config.sidebarTodayMetric, 'both')
-control(inspect('today'), 'sidebarTodayCost').props.onChange({ target: { checked: false } })
+changeToday('API cost', false)
+assert.equal(todaySwitch('Blended rate').checked, true)
+assert.deepEqual(config.sidebarTodayFields, ['plan', 'tokens', 'rate'])
+changeToday('Plan equivalent', false)
+changeToday('Blended rate', false)
+assert.deepEqual(config.sidebarTodayFields, ['tokens'])
 assert.equal(config.sidebarTodayMetric, 'tokens')
-assert.equal(control(inspect('today'), 'sidebarTodayTokens').props.disabled, true, 'at least one value remains visible')
+assert.equal(todaySwitch('Token usage').disabled, true, 'at least one value remains visible')
+changeToday('API cost', true)
+changeToday('Token usage', false)
+assert.equal(todaySwitch('Blended rate').checked, false)
+assert.equal(config.sidebarTodayMetric, 'cost')
+assert.deepEqual(config.sidebarTodayFields, ['api'])
+const mixed = previewData({}, config, true, 'today').state.today
+assert.ok(mixed.cost > mixed.apiCost && mixed.apiCost > 0, 'the editable sample contains both kinds of cost')
+const live = { today: { cost: 1, apiCost: 1 } }
+assert.equal(previewData(live, config, false, 'today').state, live, 'current data never receives sample Plan charges')
 for (const selected of ['codex', 'strip-codex']) {
   const tree = inspect(selected)
   assert.equal(nodes(tree).filter(node => node.props.role === 'switch' && !sidebarWideOptions.includes(node.props['data-display-option'])).length, 4)
@@ -139,18 +180,24 @@ assert.equal(config.currency, 'GBP'); assert.equal(config.symbol, '£'); assert.
 assert.equal(config.decimals, decimalsBefore, 'switching currency keeps the user decimal setting')
 // 余额显示币种:跨满整行(与「调整组件」同宽),保留完整的币种名称。
 const balanceTree = inspect('balance')
+assert.equal(control(balanceTree, 'Balance decimal places').props.value, 2)
+control(balanceTree, 'Balance decimal places').props.onChange({ target: { value: 'configured' } })
+assert.equal(config.balance.decimals, 'configured')
 const balanceCurrency = control(balanceTree, 'Balance currency')
-assert.deepEqual(balanceCurrency.children.map(node => node.props.value), ['native', 'display', 'CNY', 'USD', 'GBP'])
-assert.deepEqual(balanceCurrency.children.map(node => node.children[0]), ['Native currency', 'Follow display currency', '人民币 · CNY', 'US Dollar · USD', '英镑 · GBP'], 'full currency labels stay intact')
+assert.deepEqual(balanceCurrency.children.map(node => node.props.value), ['auto', 'native', 'display', 'CNY', 'USD', 'GBP'])
+assert.deepEqual(balanceCurrency.children.map(node => node.children[0]), ['Automatic (CNY in Chinese)', 'Native currency', 'Follow display currency', '人民币 · CNY', 'US Dollar · USD', '英镑 · GBP'], 'full currency labels stay intact')
 assert.ok(nodes(balanceTree).some(node => node.props['data-inspector-wide'] === true && nodes(node).some(child => child.props['aria-label'] === 'Balance currency')), 'balance currency spans the full inspector width')
 control(balanceTree, 'Balance currency').props.onChange({ target: { value: 'GBP' } })
 assert.equal(config.balance.currency, 'GBP')
 // 语言与币种下拉框各占一整行(与余额显示币种同款),长文本不再被两列网格截断。
 const wideGeneral = nodes(general).filter(node => node.props['data-inspector-wide'] === true)
-assert.equal(wideGeneral.length, 2, 'language and currency selectors each take a full row')
-for (const label of ['languageLabel', 'currencyLabel']) {
+assert.equal(wideGeneral.length, 3, 'language, quota translation and currency each take a full row')
+for (const label of ['languageLabel', 'translateGatewayQuotaLabels', 'currencyLabel']) {
   assert.ok(wideGeneral.some(node => nodes(node).some(child => child.props['aria-label'] === label)), `${label} spans the full inspector width`)
 }
+assert.equal(control(general, 'translateGatewayQuotaLabels').props.checked, true)
+control(general, 'translateGatewayQuotaLabels').props.onChange({ target: { checked: false } })
+assert.equal(control(inspect('general'), 'translateGatewayQuotaLabels').props.checked, false)
 // 通用设置组渲染在 .cm-general-grid 里(不是 .cm-inspector-controls),整行规则必须两处都有。
 assert.ok(readFileSync(new URL('../src/display/preview.css', import.meta.url), 'utf8').includes('.cm-general-grid>[data-inspector-wide]{grid-column:1/-1}'), 'general grid lets wide fields span both columns')
 console.log('[ok] display controls: per-account visibility/placement, no query enablement, independent selection, targeted navigation and separate today control')

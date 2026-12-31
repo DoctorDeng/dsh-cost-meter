@@ -9,7 +9,7 @@ import { sanitizeConfig, applyConfigPatch, zeroDay } from '../lib/store.js'
 import { stateSchema } from '../lib/typert.host.js'
 import { javascriptLiteral as literal } from '../scripts/javascript-literal.mjs'
 import { checkSidebarUpdates } from './sidebar-updates-checks.mjs'
-import { checkSidebarAlignment } from './sidebar-alignment-checks.mjs'
+import { checkSidebarAlignment, checkBalanceLayout } from './sidebar-alignment-checks.mjs'
 import { checkInlineBalance } from './inline-balance-checks.mjs'
 import { checkTodayAndOrder } from './today-sidebar-order-checks.mjs'
 import { checkDisplayPreview } from './display-preview-checks.mjs'
@@ -231,7 +231,7 @@ try {
     const rows = multiBalances
     const list = page.locator('[data-balance-accounts]'), sidebar = page.locator('#actual-sidebar')
     await list.getByText('工作账号', { exact: true }).waitFor()
-    assert.equal(await list.getByText('$12', { exact: true }).count(), 2)
+    assert.equal(await list.getByText('¥12.00', { exact: true }).count(), 2)
     assert.equal(await sidebar.locator('[data-cm-display="balance"]').count(), 2, 'equal balances still have two account rows')
     await list.getByRole('button', { name: '切换', exact: true }).click()
     await page.waitForFunction(() => window.current().queryAccounts.balance.selected === 'account-b2')
@@ -267,11 +267,11 @@ try {
     await open()
     const toggle = page.getByRole('switch', { name: '显示套餐余额', exact: true })
     assert.equal(await toggle.isChecked(), true)
-    assert.match(await page.locator('.cm-preview-strip').innerText(), /\$1\.0000/)
+    assert.match(await page.locator('.cm-preview-strip').innerText(), /¥1\.00(?!\d)/)
     await page.locator('.cm-display').screenshot({ path: join(output, 'plan-amounts-on.png') })
     await toggle.click()
     await page.waitForFunction(() => window.current().quotaStrip.planAmounts === false)
-    assert.doesNotMatch(await page.locator('.cm-preview-strip').innerText(), /\$1\.0000/)
+    assert.doesNotMatch(await page.locator('.cm-preview-strip').innerText(), /¥1\.00/)
     assert.ok(await page.locator('.cm-preview-strip .cm-qbar').count())
     await page.locator('.cm-display').screenshot({ path: join(output, 'plan-amounts-off.png') })
     await page.waitForFunction(() => window.patches.some(patch => patch.quotaStrip?.planAmounts === false))
@@ -279,14 +279,89 @@ try {
     assert.equal(await toggle.isChecked(), false, 'amount setting persists across reopening')
     await toggle.click()
     await page.waitForFunction(() => window.current().quotaStrip.planAmounts === true)
-    assert.match(await page.locator('.cm-preview-strip').innerText(), /\$1\.0000/)
+    assert.match(await page.locator('.cm-preview-strip').innerText(), /¥1\.00(?!\d)/)
+    await page.evaluate(async () => {
+      await window.configure({ codingPlans: {
+        modelgo: { enabled: true, display: 'both', showInComposer: true },
+        'modelgo-cn': { enabled: true, display: 'both', showInComposer: true },
+      },
+        exchangeRate: 7.2, exchangeRateAuto: false, sidebarStyle: 'standard', hideOfficialBalance: true })
+      window.setFixtureState({ codingPlans: {
+        workbuddy: { status: 'ok', windows: { balance: { text: '1,011' } } },
+        modelgo: { status: 'ok', windows: { balance: { text: 'USD 1.441375044575', resetsAt: '' } } },
+        'modelgo-cn': { status: 'ok', windows: { balance: { text: 'CNY 18.5627', resetsAt: '' } } },
+      } })
+      window.remount()
+      const strip = document.createElement('div'); strip.id = 'actual-strip'
+      window.attachFixtureStrip(document.body.appendChild(strip))
+    })
+    const actual = page.locator('#actual-sidebar [data-cm-plan=modelgo]')
+    const amount = actual.locator('.cm-mm-text')
+    assert.equal(await amount.innerText(), '¥10.38')
+    const chinaBalance = page.locator('#actual-sidebar [data-cm-plan=modelgo-cn] .cm-mm-text')
+    assert.equal(await chinaBalance.innerText(), '¥18.56')
+    await page.locator('#actual-strip').getByText('¥18.56', { exact: true }).waitFor()
+    await page.locator('#actual-sidebar').evaluate(el => { el.style.cssText = 'position:relative;width:260px;font-size:14px;line-height:1.6' })
+    await actual.screenshot({ path: join(output, 'plan-balance-auto.png') })
+    await page.getByRole('tab', { name: '显示', exact: true }).click()
+    await page.getByRole('tab', { name: '侧栏', exact: true }).click()
+    await page.getByLabel('调整组件', { exact: true }).selectOption('plan')
+    const plan = page.getByLabel('套餐', { exact: true })
+    const examples = page.getByRole('checkbox', { name: '使用示例数据', exact: true })
+    const cnPreview = page.locator('.cm-preview-scene [data-cm-plan=modelgo-cn]')
+    const beforeSelection = await page.evaluate(() => window.patches.length)
+    await examples.check()
+    await plan.selectOption('modelgo-cn')
+    assert.equal(await cnPreview.locator('.cm-mm-text').innerText(), '¥12.35')
+    assert.equal(await page.locator('.cm-preview-scene [data-cm-plan=modelgo]').count(), 0)
+    await examples.uncheck()
+    assert.equal(await cnPreview.locator('.cm-mm-text').innerText(), '¥18.56')
+    assert.equal(await chinaBalance.innerText(), '¥18.56')
+    assert.equal(await amount.innerText(), '¥10.38')
+    assert.equal(await page.evaluate(() => window.patches.length), beforeSelection)
+    await plan.selectOption('modelgo')
+    const currency = page.getByLabel('套餐余额币种', { exact: true })
+    const precision = page.getByLabel('套餐余额小数位', { exact: true })
+    assert.equal(await precision.inputValue(), '2')
+    assert.equal(await currency.inputValue(), 'auto')
+    await currency.selectOption('native')
+    await actual.getByText('USD 1.44', { exact: true }).waitFor()
+    await currency.selectOption('CNY')
+    await page.waitForFunction(() => document.querySelector('#actual-sidebar [data-cm-plan=modelgo] .cm-mm-text')?.textContent === '¥10.38')
+    await actual.screenshot({ path: join(output, 'plan-balance-cny.png') })
+    await precision.focus()
+    await precision.press('ArrowDown')
+    await precision.press('ArrowDown')
+    await page.waitForFunction(() => window.current().planBalanceDecimals === 4)
+    await page.locator('#actual-sidebar [data-cm-plan=modelgo]').getByText('¥10.3779', { exact: true }).waitFor()
+    await page.locator('.cm-preview-scene [data-cm-plan=modelgo]').getByText('¥10.3779', { exact: true }).waitFor()
+    await page.locator('#actual-strip').getByText('¥10.3779', { exact: true }).waitFor()
+    assert.equal(await chinaBalance.innerText(), '¥18.5627')
+    assert.match(await actual.getAttribute('data-test-tooltip'), /余额 ¥10\.3779/)
+    assert.equal(await amount.evaluate(el => el.scrollWidth <= el.clientWidth), true)
+    assert.equal(await page.evaluate(() => window.planRefreshes ?? 0), 0)
+    assert.equal(saved.balance.currency, 'auto')
+    await page.locator('.cm-display').screenshot({ path: join(output, 'plan-balance-settings.png') })
+    await page.getByRole('tab', { name: '输入区', exact: true }).click()
+    assert.match(await page.locator('.cm-preview-strip').innerText(), /¥10\.3779/, 'money takes precedence over credits in the preview')
+    await page.evaluate(() => window.configure({ currency: 'RMB-custom', symbol: 'RMB' }))
+    await page.reload(); await open()
+    assert.equal(await currency.inputValue(), 'CNY')
+    assert.equal(await precision.inputValue(), '4')
+    assert.equal(await currency.locator('option[value="RMB-custom"]').count(), 0)
+    assert.equal(await page.locator('.cm-display-general select:has(option[value="RMB-custom"])').inputValue(), 'RMB-custom')
+    await checkBalanceLayout(page, output)
     assert.deepEqual(errors, []); assert.deepEqual(external, [])
-    console.log('[ok] composer plan amount toggle: live preview, autosave and reopening')
+    console.log('[ok] plan amount toggle, ModelGo currency and precision, live preview, autosave and reopening')
   } else if (process.argv.includes('--summary-only')) {
     console.log('[ok] summary sidebar ' + JSON.stringify(await checkSidebarUpdates(page, output)))
     assert.deepEqual(errors, []); assert.deepEqual(external, [])
   } else if (process.argv.includes('--local-savings-only')) {
     console.log('[ok] local savings ' + JSON.stringify(await checkLocalSavings(page, output)))
+    assert.deepEqual(errors, []); assert.deepEqual(external, [])
+  } else if (process.argv.includes('--inline-only')) {
+    await page.getByRole('tab', { name: '显示', exact: true }).click()
+    await checkInlineBalance(page, output, day)
     assert.deepEqual(errors, []); assert.deepEqual(external, [])
   } else if (process.argv.includes('--gauge-only')) {
     console.log('[ok] plan gauges ' + JSON.stringify(await checkPlanGauges(page, output)))
@@ -352,7 +427,7 @@ try {
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: join(output, 'display-compact-header.png') })
   await checkPlanGauges(page, output)
-  await checkInlineBalance(page, output)
+  await checkInlineBalance(page, output, day)
   await checkSidebarTextOnly(page, output)
   await checkCustomBalanceOrder(page)
   await checkTodayAndOrder(page, output)
@@ -485,8 +560,9 @@ try {
   await page.waitForFunction(()=>document.querySelector('.cm-native-input-card').style.borderRadius==='31px')
   await page.getByLabel('调整组件',{exact:true}).selectOption('dock-cost')
   const subagentSwitch = page.getByRole('switch', { name: '本会话费用包含子代理', exact: true })
-  await subagentSwitch.check(); await page.waitForFunction(() => window.current().includeSubagentCost === true)
+  assert.equal(await subagentSwitch.isChecked(), true, 'subagent costs are included by default')
   await subagentSwitch.uncheck(); await page.waitForFunction(() => window.current().includeSubagentCost === false)
+  await subagentSwitch.check(); await page.waitForFunction(() => window.current().includeSubagentCost === true)
   const dockSwitch = page.locator('[data-display-toggle=dock-cost]')
   await dockSwitch.check();await page.waitForFunction(()=>window.current().position==='dock'&&!window.current().hideSessionCostDock)
   await dockSwitch.uncheck();await page.waitForFunction(()=>window.current().position==='off'&&window.current().hideSessionCostDock)

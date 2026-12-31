@@ -42,10 +42,44 @@ function turnCostPosition(text, config, change) {
       el('option', { value: 'actions' }, text('回复操作栏（紧凑）', 'Reply action bar (compact)'))))
 }
 
-function DisplayInspector({ props, config, set, selected, selectedPlan, selectPlan, openQuota, openBalance, select, labels, registry, text, region, general = false, examples, previewData, stylesOpen = false, setStylesOpen, currencyChoices, currencyPatch }) {
+// Older hosts only know cost, tokens and both. Keep their closest preset in
+// sync, while the preview and both editors use the exact same selection.
+function todayFieldOptions(config, text) {
+  const keys = ['api', 'plan', 'tokens', 'rate']
+  const explicit = keys.filter(key => Array.isArray(config.sidebarTodayFields) && config.sidebarTodayFields.includes(key))
+  const fields = explicit.length ? explicit : config.sidebarTodayMetric === 'tokens' ? ['tokens']
+    : config.sidebarTodayMetric === 'cost' ? ['api', 'plan'] : ['api', 'plan', 'tokens']
+  const labels = {
+    api: text('API 费用', 'API cost'), plan: text('Plan 等值', 'Plan equivalent'),
+    tokens: text('Token 用量', 'Token usage'),
+    rate: text('综合单价', 'Blended rate'),
+  }
+  return keys.map(key => {
+    const checked = fields.includes(key), disabled = checked && fields.length === 1
+    const option = 'today-' + (key === 'api' ? 'cost' : key)
+    const selector = key === 'rate' ? '[data-cm-unit-price]' : key === 'tokens' ? '[data-cm-today=tokens]' : '[data-cm-amount=' + key + ']'
+    const patch = enabled => {
+      const next = keys.filter(item => item === key ? enabled : fields.includes(item))
+      return { sidebarTodayFields: next, sidebarTodayMetric: !next.includes('tokens') ? 'cost' : next.length === 1 ? 'tokens' : 'both' }
+    }
+    return { option, label: labels[key], selector, checked, disabled, patch }
+  })
+}
+
+function sidebarTokenUnitControl(config, text, change) {
+  const label = text('Token 单位', 'Token units')
+  return el('label', { key: 'today-unit', className: 'cm-field', 'data-inspector-wide': true },
+    el('span', null, label),
+    el('select', { className: 'cm-input', 'aria-label': label, 'data-display-option': 'today-unit',
+      value: config.sidebarTokenUnit ?? 'compact', onChange: event => change(event.target.value) },
+      el('option', { value: 'compact' }, text('英文 K / M / B', 'K / M / B')),
+      el('option', { value: 'chinese' }, text('中文 万 / 亿', 'Chinese 万 / 亿'))))
+}
+
+function DisplayInspector({ props, config, set, selected, selectedPlan, selectPlan, openQuota, openBalance, select, labels, registry, text, region, general = false, examples, previewData, stylesOpen = false, setStylesOpen, currencyChoices, balanceCurrencies = currencyChoices, currencyPatch }) {
   const { t, numInput, displayOptions, quotaPlacementValue, quotaPlacementPatch, quotaPlacementOptions, USAGE_POSITION_SWITCHABLE } = props
   const nested = (key, patch) => set({ [key]: { ...config[key], ...patch } })
-  const check = (label, value, change, extra = {}) => el('label', { className: 'cm-check cm-display-switch', key: label },
+  const check = (label, value, change, extra = {}) => el('label', { className: 'cm-check cm-display-switch', key: label, tabIndex: extra.disabled ? -1 : undefined },
     el('span', null, label), el('input', { type: 'checkbox', role: 'switch', 'aria-label': label, checked: value, onChange: e => change(e.target.checked), ...extra }))
   const field = (label, control) => el('label', { className: 'cm-field', key: label }, el('span', null, label), React.cloneElement(control, { 'aria-label': label }))
   const choice = (label, value, options, change) => field(label, el('select', { className: 'cm-input', value, onChange: e => change(e.target.value) },
@@ -54,17 +88,33 @@ function DisplayInspector({ props, config, set, selected, selectedPlan, selectPl
   const direction = (kind, label = t('barDirectionsTitle')) => React.cloneElement(choice(label, config.barDirections?.[kind] ?? (kind === 'balance' ? 'remaining' : 'used'),
     [['used', t('barDirectionUsed')], ['remaining', t('barDirectionRemaining')]], value => nested('barDirections', { [kind]: value })), { 'data-inspector-wide': true })
   const display = key => field(text('显示位置', 'Placement'), el('select', { className: 'cm-input', value: config[key]?.display === 'off' ? 'sidebar' : config[key]?.display ?? 'both', onChange: e => set({ [key]: { ...config[key], display: e.target.value }, ...(key === 'balance' ? { hideOfficialBalance: false } : {}) }) }, ...displayOptions(t).filter(option => option.props.value !== 'off')))
-  const todayControls = () => ['cost', 'tokens'].map(kind => {
-    const mode = config.sidebarTodayMetric ?? 'cost', other = kind === 'cost' ? 'tokens' : 'cost'
-    return check(kind === 'cost' ? t('sidebarTodayCost') : t('sidebarTodayTokens'), mode !== other, enabled => set({ sidebarTodayMetric: enabled ? mode === other ? 'both' : kind : other }), { 'data-display-option': 'today-' + kind, disabled: mode === kind })
-  })
+  const todayPreset = mode => config.sidebarTodayFields?.length ? {} : { sidebarTodayMetric: mode }
   const sessionUnit = () => choice(text('会话与每轮消耗单位', 'Session and turn unit'), config.sessionCostUnit ?? 'money',
     [['money', text('金额', 'Money')], ['credits', text('千问 Credits（估算）', 'Qwen Credits (estimated)')]], value => set({ sessionCostUnit: value }))
   const qwenQuotaUnit = () => choice(text('千问套餐显示口径', 'Qwen quota display'), config.qwenQuotaUnit ?? 'both',
     [['percent', text('百分比', 'Percentage')], ['credits', 'Credits'], ['both', text('两者', 'Both')]], value => set({ qwenQuotaUnit: value }))
+  const precision = (label, value, save) => React.cloneElement(choice(label, value ?? 2,
+    [['configured', text('跟随货币设置', 'Currency setting')], ...Array.from({ length: 11 }, (_, i) => [i, String(i)])],
+    v => save(v === 'configured' ? v : Number(v))), { 'data-inspector-wide': true })
+  const balanceOptions = () => [['auto', text('自动 · 人民币', 'Automatic (CNY in Chinese)')], ['native', text('原币种', 'Native currency')],
+    ['display', text('跟随显示币种', 'Follow display currency')], ...(balanceCurrencies ?? [])]
+  const walletControls = () => [
+    React.cloneElement(choice(text('余额显示币种', 'Balance currency'), config.balance?.currency ?? 'auto',
+      balanceOptions(),
+      value => nested('balance', { currency: value })),
+    { 'data-inspector-wide': true }),
+    precision(text('余额小数位', 'Balance decimal places'), config.balance?.decimals, decimals => nested('balance', { decimals })),
+  ]
+  const planBalanceControls = () => [
+    React.cloneElement(choice(text('套餐余额币种', 'Plan balance currency'), config.planBalanceCurrency ?? 'auto',
+      [['balance', text('跟随余额显示币种', 'Follow balance currency')], ...balanceOptions()],
+      value => set({ planBalanceCurrency: value })), { 'data-inspector-wide': true }),
+    precision(text('套餐余额小数位', 'Plan balance decimal places'), config.planBalanceDecimals, value => set({ planBalanceDecimals: value })),
+    el('p', { className: 'cm-inspector-note cm-inspector-help' }, text('套餐和网关共用，仅换算货币金额，积分和用量不变。', 'Applies to plans and gateways. Only money is converted. Credits and usage stay unchanged.')),
+  ]
   const sessionControls = () => [
     sessionUnit(),
-    choice(text('会话金额小数位', 'Session amount precision'), config.sessionMoneyPrecision ?? 'configured',
+    choice(text('会话金额小数位', 'Session amount precision'), config.sessionMoneyPrecision ?? 'two',
       [['configured', text('跟随货币设置', 'Currency setting')], ['two', text('两位', 'Two decimals')]], value => set({ sessionMoneyPrecision: value })),
     choice(t('positionLabel'), config.position === 'off' ? (region === 'conversation' ? 'header' : 'dock') : config.position ?? 'dock', [['dock', t('positionDock')], ['header', t('positionHeader')]], value => set({ position: value })),
     check(t('sessionCostCompact'), config.sessionCostCompact === true, value => set({ sessionCostCompact: value })),
@@ -75,7 +125,11 @@ function DisplayInspector({ props, config, set, selected, selectedPlan, selectPl
   if (selected === 'budget') controls = [
     config.budget?.enabled !== true && !examples ? el('p', { className: 'cm-inspector-note' }, text('先在“概览”中设置预算，启用后会在这里显示。', 'Set up a budget in Overview to show it here.')) : null,
     check(t('budgetDetailLabel'), config.budget?.detail !== false, value => nested('budget', { detail: value }), { 'data-display-option': 'budget-detail' }), direction('budget')]
-  if (selected === 'today') controls = todayControls()
+  if (selected === 'today') controls = [
+    ...todayFieldOptions(config, text).map(({ option, label, checked, disabled, patch }) =>
+      check(label, checked, enabled => set(patch(enabled)), { 'data-display-option': option, disabled })),
+    sidebarTokenUnitControl(config, text, sidebarTokenUnit => set({ sidebarTokenUnit })),
+  ]
   if (selected === 'localSavings') {
     const cfg = { providerPrefix: 'local', referenceModel: 'deepseek-flash', priceTier: 'offPeak', ...config.localSavings }
     const models = [...new Set([cfg.referenceModel, ...Object.keys(config.prices?.models ?? {})])].sort()
@@ -98,10 +152,7 @@ function DisplayInspector({ props, config, set, selected, selectedPlan, selectPl
     quickHide(),
     // 控件区在面板够宽时是两列;这一项跨满整行(与上方「调整组件」同宽),
     // 保留完整的币种名称也不会被半宽列截断。
-    React.cloneElement(choice(text('余额显示币种', 'Balance currency'), config.balance?.currency ?? 'native',
-      [['native', text('原币种', 'Native currency')], ['display', text('跟随显示币种', 'Follow display currency')], ...(currencyChoices ?? [])],
-      value => nested('balance', { currency: value })),
-    { 'data-inspector-wide': true }),
+    ...walletControls(),
     check(text('仅官方渠道显示', 'Show only on official channels'), config.balance?.officialChannelOnly === true, value => nested('balance', { officialChannelOnly: value }), { 'data-display-option': 'balance-official-only', title: text('仅影响侧栏余额。', 'Applies to sidebar balances.') }),
     check(text('显示余额来源（DeepSeek）', 'Show balance source (DeepSeek)'), config.balance?.showSource === true, value => nested('balance', { showSource: value }), { 'data-display-option': 'balance-source' }),
     check(text('余额进度条 (蓝=余额,橙=当日,灰=已用)', 'Balance progress bar (blue=balance, orange=today, gray=spent)'), config.balance?.showProgressBar === true, value => nested('balance', { showProgressBar: value }), { 'data-display-option': 'balance-progress' }),
@@ -156,10 +207,11 @@ function DisplayInspector({ props, config, set, selected, selectedPlan, selectPl
     .map(([key, label]) => check(t(label), config.corner?.[key] !== false, value => nested('corner', { [key]: value })))
   if (selected?.startsWith('strip-')) controls = [direction(selected === 'strip-plans' ? 'plan' : selected.slice(6))]
   if (selected === 'strip-plans') controls.push(qwenQuotaUnit(), check(text('显示套餐余额', 'Show plan balance'), config.quotaStrip?.planAmounts !== false, value => nested('quotaStrip', { planAmounts: value }), { 'data-display-option': 'plan-amounts' }),
+    ...planBalanceControls(),
     // 横条跟随当前会话(issue #661):只显示当前对话所用套餐的额度,预算横条不受影响。
     check(text('侧栏和输入框上方只显示当前对话所用套餐的额度', 'Only show the current session’s plan in the sidebar and above the composer'), config.quotaStrip?.followSession === true, value => nested('quotaStrip', { followSession: value }), { 'data-display-option': 'plan-follow-session' }))
   const customKeys = Object.keys(registry ?? {}).filter(key => key.startsWith('customBalance'))
-  if (customKeys.includes(selected)) controls = [quickHide(),
+  if (customKeys.includes(selected)) controls = [quickHide(), ...walletControls(),
     check(text('余额进度条（与官方余额共用）', 'Progress bar (shared with official balance)'), config.balance?.showProgressBar === true, value => nested('balance', { showProgressBar: value }), { 'data-display-option': 'balance-progress' }), direction('balance'),
     el('button', { type: 'button', className: 'cm-btn small', onClick: openQuota }, text('在额度页设置各来源 →', 'Configure sources in Quotas →'))]
   if (selected === 'plan') {
@@ -169,6 +221,7 @@ function DisplayInspector({ props, config, set, selected, selectedPlan, selectPl
       choice(text('套餐', 'Plan'), selectedPlan, props.planOptions, selectPlan),
       selectedPlan === 'qwen' ? qwenQuotaUnit() : null,
       field(text('显示位置', 'Placement'), el('select', { className: 'cm-input', value: quotaPlacementValue(entry, config.quotaStrip, 'plans'), onChange: e => setPlanDisplay(e.target.value) }, ...quotaPlacementOptions(t).filter(option => option.props.value !== 'off'))),
+      ...planBalanceControls(),
       ...(config.gatewayQuotas?.sources ?? []).flatMap((source, index) => source.enabled ? [check(source.label || source.id,
         ['both', 'sidebar'].includes(source.display), visible => nested('gatewayQuotas', { sources: config.gatewayQuotas.sources.map((item, i) =>
           i === index ? { ...item, display: visible ? 'both' : 'settings' } : item) }))] : []),
@@ -201,6 +254,9 @@ function DisplayInspector({ props, config, set, selected, selectedPlan, selectPl
   if (selected === 'general') controls = [
     // 语言与币种是长文本下拉框:和余额显示币种一样各占一整行,避免被两列网格截断。
     React.cloneElement(choice(t('languageLabel'), config.locale ?? 'auto', [['auto', t('localeAuto')], .../* UI_LANGUAGE_CHOICES */ [['zh', '简体中文'], ['en', 'English']]], value => set({ locale: value })), { 'data-inspector-wide': true }),
+    React.cloneElement(check(t('translateGatewayQuotaLabels'), config.translateGatewayQuotaLabels !== false,
+      value => set({ translateGatewayQuotaLabels: value }), { 'data-display-option': 'translate-quota-labels' }),
+      { 'data-inspector-wide': true, title: t('translateGatewayQuotaLabelsHint') }),
     React.cloneElement(choice(t('currencyLabel'), config.currency ?? 'CNY', currencyChoices, value => { const patch = currencyPatch(value, config); if (patch !== null) set(patch) }), { 'data-inspector-wide': true }),
     check(text('每日自动更新汇率', 'Update exchange rates daily'), config.exchangeRateAuto !== false, value => set({ exchangeRateAuto: value })),
     config.exchangeRateAuto !== false ? el('p', { className: 'cm-inspector-note' }, text('参考汇率每日更新；人民币和欧元保留记录时的汇率，其他币种按最新参考汇率折算。', 'Daily reference rates; CNY and EUR keep their recorded rates, other currencies use the latest rate.'), config.exchangeRateDate ? ' · ' + config.exchangeRateDate : '') : null,
@@ -245,16 +301,17 @@ function DisplayInspector({ props, config, set, selected, selectedPlan, selectPl
       status ? el('p', { className: 'cm-inspector-note cm-inspector-state' }, status) : null, ...controls) : null,
     region === 'sidebar' ? el('div', { className: 'cm-inspector-global' },
       el('h3', null, text('侧栏全局设置', 'Sidebar-wide settings')),
-      check(text('今日消费与余额同行', 'Today and balance on one line'), config.sidebarTodayBalanceInline === true, value => set({ sidebarTodayBalanceInline: value, ...(value ? { sidebarTodayMetric: 'cost' } : {}) }), { 'data-display-option': 'today-balance-inline' }),
+      check(text('今日消费与余额同行', 'Today and balance on one line'), config.sidebarTodayBalanceInline === true, value => set({ sidebarTodayBalanceInline: value, ...(value ? todayPreset('cost') : {}) }), { 'data-display-option': 'today-balance-inline' }),
       check(text('额度卡跟随当前会话供应商', 'Quota card follows the session provider'), config.sidebarFocusProvider !== false, value => set({ sidebarFocusProvider: value }), { 'data-display-option': 'sidebar-focus-provider' }),
       check(text('入口浮层显示全部 Magpie 供应商', 'Show all Magpie providers in the entry popover'), config.sidebarMagpieOverview === true, value => set({ sidebarMagpieOverview: value }), { 'data-display-option': 'sidebar-magpie-overview' }),
       check(text('隐藏进度条，仅显示紧凑文本', 'Hide progress bars, show compact text'), config.sidebarTextOnly === true, value => set({ sidebarTextOnly: value }), { 'data-display-option': 'sidebar-text-only' }),
+      check(text('隐藏侧栏卡片边框和分隔线', 'Hide sidebar card borders and dividers'), config.sidebarHideBorders === true, value => set({ sidebarHideBorders: value }), { 'data-display-option': 'sidebar-hide-borders' }),
       el('button', { type: 'button', className: 'cm-inspector-layout', 'aria-expanded': stylesOpen, onClick: () => setStylesOpen?.(!stylesOpen) }, text('侧栏布局', 'Sidebar layout'), el('span', null, text(mode === 'entry' ? '入口' : mode === 'icons' ? '图标' : mode === 'summary' ? '合并卡片' : mode === 'simple' ? '简洁' : mode === 'compact' ? '紧凑' : '标准', mode === 'entry' ? 'Button' : mode === 'icons' ? 'Icons' : mode === 'summary' ? 'Combined card' : mode === 'simple' ? 'Simple' : mode === 'compact' ? 'Compact' : 'Standard'), stylesOpen ? ' ▴' : ' ▾'))) : null,
     showStyles ? el('div', { className: 'cm-preview-style-options', role: 'group', 'aria-label': text('侧栏布局', 'Sidebar layout') },
       ...[['icons', text('图标', 'Icons')], ['entry', text('入口', 'Button')], ['summary', text('合并卡片', 'Combined card')], ['simple', text('简洁', 'Simple')], ['standard', text('标准', 'Standard')], ['compact', text('紧凑', 'Compact')]].map(([value, label]) =>
         el('div', { key: value, role: 'button', tabIndex: 0, 'aria-pressed': mode === value,
           onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click() } },
-          onClick: () => set({ sidebarSimple: value === 'simple', sidebarSimplePromptSeen: true, ...(value === 'simple' ? {} : { sidebarStyle: value }), ...(value === 'summary' ? { ...(Object.hasOwn(config, 'sidebarSummaryPromptSeen') ? { sidebarSummaryPromptSeen: true } : {}), sidebarTodayMetric: 'both', peakStyle: 'progress', ...(Object.hasOwn(config, 'sidebarOrder') ? { sidebarOrder: ['today', 'balance', 'peak', ...(config.sidebarOrder ?? []).filter(key => !['today', 'balance', 'peak'].includes(key))] } : {}) } : {}) }) },
+          onClick: () => set({ sidebarSimple: value === 'simple', sidebarSimplePromptSeen: true, ...(value === 'simple' ? {} : { sidebarStyle: value }), ...(value === 'summary' ? { ...(Object.hasOwn(config, 'sidebarSummaryPromptSeen') ? { sidebarSummaryPromptSeen: true } : {}), ...todayPreset('both'), peakStyle: 'progress', ...(Object.hasOwn(config, 'sidebarOrder') ? { sidebarOrder: ['today', 'balance', 'peak', ...(config.sidebarOrder ?? []).filter(key => !['today', 'balance', 'peak'].includes(key))] } : {}) } : {}) }) },
           el(SidebarStyleSample, { render: props.renderStyleSample, config: previewData.config, data: previewData.state, examples, mode: value }), el('span', { className: 'cm-style-caption' }, label)))) : null,
     el(DisplayInspector, { props, config, set, selected: 'general', text, general: true, currencyChoices, currencyPatch }))
 }

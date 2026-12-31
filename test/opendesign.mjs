@@ -39,6 +39,7 @@ const quota = { workspaceId: 'ws-1', workspaceMemberId: 'member-1', eligible: tr
 ] }
 const wallet = { billingScopeVersion: 2, workspaceId: 'ws-1', workspaceMemberId: 'member-1', balanceUsd: '0.00' }
 assert.equal(parseOpenDesignUsage(quota, 'ws-1').fiveHour.percent, 33.333)
+assert.equal(parseOpenDesignUsage(quota, 'ws-1').fiveHour.creditUsed, undefined, 'do not round huge credit counts')
 assert.equal(parseOpenDesignUsage(quota, 'ws-1').weekly.percent, 0)
 // Reproduce the 2026-10-21 report: 91% remaining resets tonight; 94% resets next week.
 // Window identity comes from durationSeconds, never response order or time until reset.
@@ -47,8 +48,8 @@ const screenshotQuota = { ...quota, windows: [
   { policyId: 'long-window', durationSeconds: 604800, usedCredits: '6', limitCredits: '100', remainingCredits: '94', resetsAt: '2026-10-27T20:02:08+08:00' },
 ] }
 const screenshotWindows = {
-  fiveHour: { percent: 9, resetsAt: '2026-10-21T13:02:08.000Z' },
-  weekly: { percent: 6, resetsAt: '2026-10-27T12:02:08.000Z' },
+  fiveHour: { percent: 9, creditUsed: 9, resetsAt: '2026-10-21T13:02:08.000Z' },
+  weekly: { percent: 6, creditUsed: 6, resetsAt: '2026-10-27T12:02:08.000Z' },
 }
 for (const windows of [screenshotQuota.windows, [...screenshotQuota.windows].reverse()]) {
   assert.deepEqual(parseOpenDesignUsage({ ...screenshotQuota, windows }, 'ws-1'), screenshotWindows)
@@ -175,14 +176,14 @@ for (const locale of ['zh', 'en']) {
   assert.equal(settingRows.length, 2)
   for (const row of settingRows) {
     const text = JSON.stringify(row)
-    assert.ok(text.includes(row.props.key === 'fiveHour' ? '33%' : '0%'), 'settings pairs each window label with its allowance')
+    assert.ok(text.includes(row.props.key === 'fiveHour' ? '33.33%' : '0.00%'), 'settings pairs each window label with its allowance')
   }
   const sidebar = ui.CodingPlanBox({ id: 'opendesign', state: quotaState, wide: true })
   const sidebarRows = nodes(sidebar).filter(row => ['weekly', 'fiveHour'].includes(row.props.key))
   assert.equal(sidebarRows.length, 2)
-  for (const row of sidebarRows) assert.ok(JSON.stringify(row).includes(row.props.key === 'fiveHour' ? '33%' : '0%'), 'sidebar uses the same corrected mapping')
+  for (const row of sidebarRows) assert.ok(JSON.stringify(row).includes(row.props.key === 'fiveHour' ? '33.33%' : '0.00%'), 'sidebar uses the same corrected mapping')
   const strip = JSON.stringify(ui.QuotaStrip({ useCost: () => ({ state: quotaState }) }))
-  assert.ok(strip.includes('5h') && strip.includes('33%') && strip.includes('0%'), 'quota strip retains both corrected windows')
+  assert.ok(strip.includes('5h') && strip.includes('33.33%') && strip.includes('0.00%'), 'quota strip retains both corrected windows')
   for (const direction of ['used', 'remaining']) {
     const displayConfig = { ...enabledWindows, barDirections: { ...enabledWindows.barDirections, plan: direction } }
     const screenshotState = { config: displayConfig, codingPlans: { opendesign: { status: 'ok', fetchedAt: 1, windows: parseOpenDesignUsage(screenshotQuota, 'ws-1') } } }
@@ -198,10 +199,10 @@ for (const locale of ['zh', 'en']) {
         const row = nodes(root).find(row => row.props.key === name)
         assert.ok(row, name + ' row exists')
         const text = JSON.stringify(row)
-        assert.ok(text.includes(label) && text.includes(percent + '%'), name + ' keeps its label and percentage in ' + direction + ' mode')
+        assert.ok(text.includes(label) && text.includes(percent.toFixed(2) + '%'), name + ' keeps its label and percentage in ' + direction + ' mode')
       }
       const line = tooltipLines.find(line => line.startsWith(label + ' '))
-      assert.ok(line?.includes(percent + '%') && line.includes(resetText), name + ' tooltip keeps its own percentage and reset time')
+      assert.ok(line?.includes(percent.toFixed(2) + '%') && line.includes(resetText), name + ' tooltip keeps its own percentage and reset time')
       const settingRow = nodes(settings.props.statusNode).find(row => row.props.key === name)
       assert.ok(JSON.stringify(settingRow).includes(resetText), name + ' settings reset time agrees with the tooltip')
     }

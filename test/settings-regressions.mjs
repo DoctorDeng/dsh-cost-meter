@@ -10,7 +10,7 @@ import { stateSchema } from '../lib/typert.host.js'
 // 执行真实组件和事件回调，再经过服务端清洗与客户端读取；不向发布产物暴露接口。
 const dir = new URL('../src/client/', import.meta.url)
 const source = readdirSync(dir).filter(name => name.endsWith('.js')).sort().map(name => readFileSync(new URL(name, dir), 'utf8')).join('')
-const code = source.replace('exports.apply = apply', 'exports.test = { TurnCost, PlanQuotaCard, CostSection, parseConfig, makeT, codingPlanWindowLabel, codingPlanWindowEntries, useQuotaRefresh, miniMaxWindowsOf, MiniMaxPlanCard, barDirectionOf, quotaWindowRow, numInput, CredentialField, QuotaCard, resolveLocale, formatMoneyUsd, quotaPlacementValue, quotaPlacementPatch, quotaPlacementOptions }; exports.apply = apply')
+const code = source.replace('exports.apply = apply', 'exports.test = { TurnCost, PlanQuotaCard, CostSection, ModelStatsPanel, BillingStatistics, parseConfig, makeT, codingPlanWindowLabel, codingPlanWindowEntries, useQuotaRefresh, miniMaxWindowsOf, MiniMaxPlanCard, barDirectionOf, quotaWindowRow, numInput, CredentialField, QuotaCard, resolveLocale, formatMoneyUsd, quotaPlacementValue, quotaPlacementPatch, quotaPlacementOptions }; exports.apply = apply')
 let active, pricing, display
 const react = {
   Component: class {},
@@ -88,6 +88,12 @@ const button = (tree, label) => nodes(tree).find(node => node.type === 'button' 
 const rowFor = (tree, model) => nodes(tree).find(node => node.props.className === 'cm-match-row' && textOf(node).includes(model))
 const roundTrip = config => ui.parseConfig(sanitizeConfig(config), 'config')
 {
+  const legacy = sanitizeConfig({})
+  delete legacy.includeSubagentCost
+  assert.equal(ui.parseConfig(legacy, 'config').includeSubagentCost, true)
+  assert.equal(roundTrip({ includeSubagentCost: false }).includeSubagentCost, false)
+}
+{
   let config = roundTrip({ locale: 'zh', currency: 'USD', symbol: '$', exchangeRate: 1, decimals: 2 }), reads = 0
   const row = { provider: 'test', model: 'm', bucket: 'input', tokens: 100000000, rate: .12345678, cost: 12.345678, priced: true }
   const value = { found: true, cost: row.cost, apiCost: row.cost, rows: [row], calls: [{ ...row, kind: 'model', atMs: 1, rows: [row] }] }
@@ -102,6 +108,9 @@ const roundTrip = config => ui.parseConfig(sanitizeConfig(config), 'config')
   assert.ok(textOf(tree).includes('× $0.12345678'), 'unit prices retain calculation precision')
   assert.ok(!textOf(tree).includes('$12.345678'), 'amounts in rows and individual calls also follow the setting')
   config = { ...config, decimals: 4 }
+  tree = render()
+  assert.ok(textOf(tree.children[0]).includes('$12.35'), 'two decimals stay independent of detail precision')
+  config = { ...config, sessionMoneyPrecision: 'configured' }
   tree = render()
   assert.ok(textOf(tree.children[0]).includes('$12.3457'))
   assert.equal(reads, 1, 'changing display precision does not recompute the bill')
@@ -463,6 +472,62 @@ console.log('[ok] #275: hidden price editors, on-demand catalog and model restor
  options_().find(n => textOf(n) === options[2].label).props.onClick(); tree = select()
  assert.deepEqual(writes, [options[2].value], 're-picking the same value does not write again')
 }
+// Mount from a ready snapshot in one pass without sharing mutable draft objects.
+{
+  const day = zeroDay('2026-10-16')
+  const state = { config: roundTrip({ locale: 'zh' }), today: day, month: day, total: day, history: [] }
+  let renders = 0, routerLoads = 0
+  const api = { loadOpenRouter: async () => { routerLoads++; return () => null } }
+  const section = renderer(ui.CostSection, () => {
+    renders++
+    return { useCost: () => ({ state, status: 'ready' }), api }
+  })
+  const tree = section()
+  assert.equal(renders, 1)
+  const draft = nodes(tree).find(node => node.props.draft).props.draft
+  assert.notEqual(draft.prices, state.config.prices)
+  assert.equal(JSON.stringify(draft), JSON.stringify(state.config))
+  button(tree, ui.makeT('zh')('tabPricing')).props.onFocus()
+  assert.equal(routerLoads, 0, 'the model pricing tab does not request the optional OpenRouter tool')
+
+  let costReads = 0, historyReads = 0
+  const today = { ...day, byProviderModel: { 'sample:one': { calls: 1, input: 50, get apiCost() { costReads++; return 1 } } } }
+  const snapshot = { ...state, today, get history() { historyReads++; return [] } }
+  const config = { ...state.config, planBilling: { models: { 'sample:one': 'plan' } } }
+  const panel = renderer(ui.ModelStatsPanel, () => ({ state: snapshot, config, t: ui.makeT('zh'),
+    UsageHeader: 'usage-header', ModelSummary: 'model-summary' }))
+  const closed = panel()
+  const summaryRow = nodes(closed).find(node => node.type === 'model-summary').props.rows[0]
+  assert.equal(summaryRow.tokens, 50)
+  assert.equal(summaryRow.cls, false, 'the token preview does not classify each model')
+  assert.equal(costReads, 0, 'the token preview skips detailed cost aggregation')
+  nodes(closed).find(node => node.type === 'usage-header').props.onClick()
+  const details = panel()
+  assert.ok(nodes(details).some(node => node.props.className === 'cm-plan-tag' && textOf(node) === ui.makeT('zh')('billingClassPlan')),
+    'expanded rows classify the selected Plan and display its badge')
+  assert.ok(costReads > 0, 'expansion reads current costs')
+  assert.equal(historyReads, 0, 'today’s data avoids a 90-day scan')
+}
+
+// A failed lazy module remains retryable. A later mount uses the module with live props.
+{
+  let loads = 0
+  const load = async () => {
+    if (++loads === 1) throw Error('offline')
+    return ({ state }) => react.createElement('span', null, state.label)
+  }
+  const mount = label => renderer(ui.BillingStatistics, () => ({ load, state: { label } }))
+  const first = mount('initial')
+  first()
+  await Promise.resolve()
+  button(first(), '↻').props.onClick()
+  first()
+  await Promise.resolve()
+  assert.equal(textOf(first()), 'initial')
+  assert.equal(textOf(mount('updated')()), 'updated')
+  assert.equal(loads, 2)
+}
+
 // A slow first write must not overtake or erase the next setting.
 {
  timers.clear()
@@ -479,6 +544,38 @@ console.log('[ok] #275: hidden price editors, on-demand catalog and model restor
  for(const fn of [...timers.values()]) fn(); timers.clear(); for(let i=0;i<12;i++) await Promise.resolve()
  assert.equal(writes.length, 2); assert.equal(writes[1].decimals, 5); assert.equal(maximum, 1)
  releases.shift()(); for(let i=0;i<12;i++) await Promise.resolve(); tree = section(); assert.equal(current.config.decimals, 5)
+ timers.clear()
+
+ // A real switch can be turned back to its original value before the first
+ // save returns. The acknowledgement must not restore the intermediate value.
+ const toggle = async (hideTurnCost, flush = true) => {
+   const node = nodes(tree).find(n => n.props.draft && n.props.setDraft)
+   node.props.setDraft({ ...node.props.draft, hideTurnCost })
+   tree = section()
+   if (!flush) return
+   for (const fn of [...timers.values()]) fn()
+   timers.clear()
+   for (let i = 0; i < 8; ++i) await Promise.resolve()
+ }
+ const written = writes.length
+ await toggle(true, false)
+ assert.match(textOf(tree), /保存中/)
+ await toggle(false, false)
+ assert.doesNotMatch(textOf(tree), /保存中/, 'undo during the debounce leaves no stuck saving badge')
+ assert.equal(writes.length, written)
+ await toggle(true)
+ assert.equal(writes.at(-1).hideTurnCost, true)
+ await toggle(false)
+ assert.equal(inFlight, 1)
+ releases.shift()()
+ tree = section() // store publishes the old write before the promise settles
+ for (let i = 0; i < 12; ++i) await Promise.resolve()
+ assert.equal(writes.at(-1).hideTurnCost, false, 'reverting an in-flight switch queues the correction')
+ releases.shift()()
+ for (let i = 0; i < 12; ++i) await Promise.resolve()
+ tree = section()
+ assert.equal(current.config.hideTurnCost, false)
+ assert.equal(nodes(tree).find(n => n.props.draft).props.draft.hideTurnCost, false)
  timers.clear()
 }
 console.log('[ok] #282 channel-price filtering and serialized autosave races')

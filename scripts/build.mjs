@@ -12,8 +12,9 @@
 // DSH STORE 自动审核对固定 Commit 内每个源码文件设 256 KiB(262,144 字节)单文件
 // 上限,片段与压缩产物双双受检,任一超限即失败(不得靠跳过未读源码通过审核)。
 
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
+import { readFileSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs'
+import { resolve, dirname, basename } from 'node:path'
+import { SCNET_RATE_BY_CANON } from '../lib/scnet-credit-rates.js'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { brotliCompressSync, constants } from 'node:zlib'
 import { transform, build } from 'esbuild'
@@ -78,7 +79,7 @@ const workerCatalogs = {
   },
 }
 
-// Worker threads have no DSH module resolver. Ship their dependency graph in
+// The ledger subprocess has no DSH module resolver. Ship its dependency graph in
 // one file, including the pure home-path helper, rather than importing host peers.
 await build({ entryPoints: [resolve(projectRoot, 'src/ledger-writer-worker.js')], outfile: resolve(projectRoot, 'lib/ledger-writer-worker.js'), charset: 'utf8',
   bundle: true, platform: 'node', format: 'esm', minify: true, target: 'node20', legalComments: 'inline',
@@ -86,10 +87,52 @@ await build({ entryPoints: [resolve(projectRoot, 'src/ledger-writer-worker.js')]
   banner: { js: '// Generated from src/ledger-writer-worker.js by scripts/build.mjs; do not edit.' } })
 assert.ok(Buffer.byteLength(readFileSync(resolve(projectRoot, 'lib/ledger-writer-worker.js'))) <= 262144, 'ledger worker exceeds DSH STORE bound')
 
+// The first billable event must be synchronous. Resolve the host graph in one
+// build so opening a conversation doesn't synchronously load 150+ source files.
+// Extra entry points group shared code under STORE's 256 KiB limit. Only the
+// runtime and its chunks are shipped, not the grouping entries themselves.
+const hostDir = resolve(projectRoot, 'lib')
+const hostBanner = '// Generated from lib/index.js by scripts/build.mjs; do not edit.'
+const hostAdapters = [
+  'quota-model-access', 'supergrok-auth', 'supergrok-gateway', 'bailian-cli', 'deepseek-projects', 'scnet-quota',
+  'antigravity-acp-quota', 'openrouter-catalog', 'billion-context-billing', 'server-messages', 'opendesign-login', 'codex-reset-forecast',
+]
+const hostBuild = await build({
+  absWorkingDir: projectRoot,
+  entryPoints: {
+    'host-runtime': 'lib/index.js',
+    // Stable names for the two dynamic imports, including after an in-place upgrade.
+    'host-runtime-backfill': 'lib/backfill.js',
+    'host-runtime-history': 'lib/billion-context-history.js',
+    'group-store': 'lib/store.js', 'group-pricing': 'lib/pricing.js', 'group-turns': 'lib/turn-cost.js',
+  },
+  stdin: { contents: hostAdapters.map(name => 'import "./' + name + '.js"').join('\n'), resolveDir: hostDir },
+  outdir: hostDir, chunkNames: 'host-runtime-[hash]', splitting: true, write: false,
+  bundle: true, platform: 'node', format: 'esm', minify: true, target: 'node20', charset: 'utf8', legalComments: 'inline',
+  // Share the exact schema, settings and provider modules loaded by the bootstrap
+  // and the public Typert entry. Host dependencies remain resolved by DSH.
+  packages: 'external',
+  external: [
+    './typert.host.js', './host-zod.js', './quota-model-wire.js', './peak-timezone.js', './price-multiplier.js',
+    './peak-schedule.js', './currency-catalog.js', './ui-locales.js', './commandcode-settings-namespace.js',
+    './commandcode-settings.js', './commandcode-provider.js', './commandcode-auth.js', './query-accounts.js',
+  ],
+  plugins: [workerCatalogs], banner: { js: hostBanner },
+})
+const hostFiles = hostBuild.outputFiles.filter(file => basename(file.path).startsWith('host-runtime'))
+for (const file of hostFiles) assert.ok(file.contents.length <= 262144, basename(file.path) + ' exceeds DSH STORE bound')
+for (const file of hostFiles) writeFileSync(file.path, file.contents)
+// Retire only previously generated chunks when their content hash changes.
+for (const name of readdirSync(hostDir)) {
+  if (!/^host-runtime-[A-Z0-9]{8}\.js$/.test(name) || hostFiles.some(file => basename(file.path) === name)) continue
+  const path = resolve(hostDir, name)
+  if (readFileSync(path, 'utf8').startsWith(hostBanner)) unlinkSync(path)
+}
+
 // A single import installs the local proxy observer before loading price/UI
 // dependencies. Only a matching proxy launch loads the parser.
 await build({ entryPoints: [resolve(projectRoot, 'src/bootstrap.js')], outfile: resolve(projectRoot, 'lib/bootstrap.js'),
-  bundle: true, platform: 'node', format: 'esm', external: ['./index.js'], minify: true, target: 'node20', legalComments: 'inline',
+  bundle: true, platform: 'node', format: 'esm', external: ['./host-runtime.js'], minify: true, target: 'node20', legalComments: 'inline',
   banner: { js: '// Generated from src/bootstrap.js by scripts/build.mjs; do not edit.' } })
 assert.ok(Buffer.byteLength(readFileSync(resolve(projectRoot, 'lib/bootstrap.js'))) <= 262144, 'bootstrap exceeds DSH STORE bound')
 
@@ -229,29 +272,19 @@ if (cssResult.warnings.length) throw new Error('client CSS contains build warnin
 // Store repeated native-theme and component prefixes once; restore before injection.
 // This is lossless text packing: the actual stylesheet and cascade do not change.
 const compactCss = cssResult.code.trim()
-// Select repeated declarations, selectors and theme tokens by their actual UTF-8 savings.
-// Decode once at load time; the stylesheet is byte-for-byte identical to esbuild's output.
-const cssCounts = new Map()
-for (const pattern of [/[a-z-]+:[^;{}]+;?/g, /\.cm-[a-z-]+/g, /var\(--[a-z0-9-]+(?:,[^()]*)?\)/g, /[a-z-]+:/g, /\d+px (?:solid|dashed) /g]) {
-  for (const [phrase] of compactCss.matchAll(pattern)) {
-    if (phrase.length > 4 && !phrase.includes('~')) cssCounts.set(phrase, (cssCounts.get(phrase) ?? 0) + 1)
-  }
+// Neighbouring sorted windows share prefixes wherever CSS text repeats, even
+// across declaration boundaries. Bound the window to keep the search linear
+// in storage and skip prefixes ending or starting inside a surrogate pair.
+const windows = Array.from({ length: compactCss.length }, (_, i) => compactCss.slice(i, i + 64)).sort()
+const cssCandidates = new Set()
+for (let i = 1; i < windows.length; i++) {
+  const prev = windows[i - 1], next = windows[i]
+  let length = 0
+  while (length < prev.length && prev[length] === next[length]) length++
+  if (length < 4) continue
+  const phrase = next.slice(0, length)
+  if (!/[~\uD800-\uDFFF]/u.test(phrase)) cssCandidates.add(phrase)
 }
-for (const phrase of ['var(--dsw-alias-', '.cm-', 'background:', 'align-items:', 'border-radius:', 'font-size:', 'display:', 'padding:', 'justify-content:', 'margin:', 'gap:', 'font-weight:', 'line-height:', 'border:', 'min-width:', 'max-width:']) {
-  cssCounts.set(phrase, compactCss.split(phrase).length - 1)
-}
-// Include recurring declaration values and selector suffixes independently of their property or component.
-for (const pattern of [/(?<=:)[^;{}]+(?=[;{}])/g, /:(?:hover|focus-visible|first-child|last-child)|\[data-[\w-]+/g, /var\(--(?:dsw-alias-[a-z]+-|cm-)/g]) {
-  for (const [phrase] of compactCss.matchAll(pattern)) {
-    if (phrase.length > 4 && !phrase.includes('~')) cssCounts.set(phrase, compactCss.split(phrase).length - 1)
-  }
-}
-// Component suffixes recur after the shared .cm- prefix has been packed.
-for (const [part] of compactCss.matchAll(/[a-z][a-z-]{3,}/g)) {
-  if (!cssCounts.has(part)) cssCounts.set(part, compactCss.split(part).length - 1)
-}
-const cssCandidates = [...cssCounts].filter(([, count]) => count >= 2).sort((a, b) =>
-  (Buffer.byteLength(b[0]) - 2) * (b[1] - 1) - (Buffer.byteLength(a[0]) - 2) * (a[1] - 1) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
 const cssPhrases = [], cssTokenBase = 0x0180, cssTokenCount = 384
 // Prefer unused one-byte markers for the first phrases; preserve the exact CSS on decode.
 const cssAsciiMarkers = ['`', '|', '$', '&', '?', '@'].filter(value => !compactCss.includes(value)).join('')
@@ -259,22 +292,35 @@ const cssTokenRange = `[${cssAsciiMarkers}${String.fromCharCode(cssTokenBase)}-$
 const cssTokenIndex = token => token.charCodeAt(0) >= cssTokenBase ? token.charCodeAt(0) - cssTokenBase : cssAsciiMarkers.indexOf(token)
 assert.ok(!new RegExp(cssTokenRange).test(compactCss), 'CSS packing markers must be unused')
 let packedCss = compactCss
-// Greedy by measured saving: each round re-counts every candidate in the already
-// packed text (earlier tokens change later counts) and takes the largest positive
-// net gain. Ties keep the deterministic candidate order above.
-while (cssPhrases.length < cssTokenCount) {
-  let best = null, bestGain = 0
-  for (const [phrase] of cssCandidates) {
-    const count = packedCss.split(phrase).length - 1, bytes = Buffer.byteLength(phrase)
-    const gain = count * (bytes - 2) - bytes - 1
-    if (gain > bestGain) { best = phrase; bestGain = gain }
-  }
-  if (best === null) break
-  packedCss = packedCss.replaceAll(best, () => cssAsciiMarkers[cssPhrases.length] ?? String.fromCharCode(cssTokenBase + cssPhrases.length))
-  cssPhrases.push(best)
+// Rank once by potential savings, then recount in the remaining text. Only
+// store a phrase when it pays for its own table entry and separator.
+const ranked = [...cssCandidates].map(phrase => {
+  const bytes = Buffer.byteLength(phrase)
+  const count = compactCss.split(phrase).length - 1
+  // Prefer longer repeats before short prefixes split them into smaller pieces.
+  return { phrase, bytes, gain: (count * (bytes - 2) - bytes - 1) * bytes }
+}).filter(item => item.gain > 0).sort((a, b) => b.gain - a.gain)
+for (const { phrase, bytes } of ranked) {
+  if (cssPhrases.length >= cssTokenCount) break
+  const parts = packedCss.split(phrase)
+  if ((parts.length - 1) * (bytes - 2) <= bytes + 1) continue
+  packedCss = parts.join(cssAsciiMarkers[cssPhrases.length] ?? String.fromCharCode(cssTokenBase + cssPhrases.length))
+  cssPhrases.push(phrase)
 }
-assert.equal(packedCss.replace(new RegExp(cssTokenRange, 'g'), token => cssPhrases[cssTokenIndex(token)]), compactCss)
-src = src.replace(cssMatch[0], () => `const cssPhrases=${javascriptLiteral(cssPhrases.join('~'))}.split("~");const css=${javascriptLiteral(packedCss)}.replace(/${cssTokenRange}/g,token=>cssPhrases[token.charCodeAt(0)>=${cssTokenBase}?token.charCodeAt(0)-${cssTokenBase}:${javascriptLiteral(cssAsciiMarkers)}.indexOf(token)])`)
+// Long selectors in the dictionary itself share shorter entries. References
+// only point forward, so one reverse pass restores the table without recursion.
+const encodedCssPhrases = cssPhrases.map((phrase, i) => {
+  for (let j = i + 1; j < cssPhrases.length; j++) {
+    if (phrase.includes(cssPhrases[j])) phrase = phrase.replaceAll(cssPhrases[j], String.fromCharCode(cssTokenBase + j))
+  }
+  return phrase
+})
+const restoredCssPhrases = encodedCssPhrases.slice()
+const restoreCss = text => text.replace(new RegExp(cssTokenRange, 'g'), token => restoredCssPhrases[cssTokenIndex(token)])
+for (let i = restoredCssPhrases.length - 1; i >= 0; i--) restoredCssPhrases[i] = restoreCss(restoredCssPhrases[i])
+assert.deepEqual(restoredCssPhrases, cssPhrases)
+assert.equal(restoreCss(packedCss), compactCss)
+src = src.replace(cssMatch[0], () => `const cssPhrases=${javascriptLiteral(encodedCssPhrases.join('~'))}.split("~");const restoreCss=text=>text.replace(/${cssTokenRange}/g,token=>cssPhrases[token.charCodeAt(0)>=${cssTokenBase}?token.charCodeAt(0)-${cssTokenBase}:${javascriptLiteral(cssAsciiMarkers)}.indexOf(token)]);for(let i=cssPhrases.length-1;i>=0;i--)cssPhrases[i]=restoreCss(cssPhrases[i]);const css=restoreCss(${javascriptLiteral(packedCss)})`)
 const result = await transform(withClientRegistration(src), {
   minify: true,
   keepNames: false,
@@ -305,7 +351,7 @@ writeFileSync(resolve(projectRoot, 'lib/client.js'), '// Generated from src/clie
 
 // DSH 0.2.0-rc.2 package-local chunks use the host's require.async contract.
 // Each on-demand screen has readable source and a bounded runtime asset.
-for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'commandcode', 'openrouter', 'community', 'pricing', 'display', 'codex', 'peak', 'session-list', 'sidebar-order', 'plan-settings', 'plan-accounts', 'quota-models', 'notices', 'local-savings', 'sidebar-icons', 'agy-quota', 'trae-quota', 'subscriptions-quota', 'supergrok-auth', 'footer-chip']) {
+for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'billing-page', 'commandcode', 'openrouter', 'community', 'pricing', 'display', 'codex', 'peak', 'session-list', 'sidebar-order', 'plan-settings', 'plan-accounts', 'quota-models', 'notices', 'local-savings', 'sidebar-icons', 'agy-quota', 'trae-quota', 'subscriptions-quota', 'supergrok-auth', 'footer-chip']) {
   const input = chunk === 'plan-accounts' ? 'src/plan-settings/index.js'
     : chunk === 'plan-settings' ? 'src/plan-settings/legacy.js' : `src/${chunk}/index.js`
   let source = chunk === 'quota-models' ? modelClientSource() : readFileSync(resolve(projectRoot, input), 'utf8')
@@ -319,8 +365,14 @@ for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'comm
     const styles = await transform(readFileSync(resolve(projectRoot, 'src/codex/alerts.css'), 'utf8'), { loader: 'css', minify: true })
     source = source.replace("'RESET_ALERT_STYLES'", () => javascriptLiteral(styles.code))
   }
-  if (chunk === 'pricing') source = source.replace('/* PEAK_PANEL_SOURCE */', readFileSync(resolve(projectRoot, 'src/pricing/peak-panel.js'), 'utf8'))
+  if (chunk === 'pricing') {
+    source = source.replace('/* PEAK_PANEL_SOURCE */', readFileSync(resolve(projectRoot, 'src/pricing/peak-panel.js'), 'utf8'))
+    const logo = readFileSync(resolve(projectRoot, 'src/pricing/cheso.png')).toString('base64')
+    source = source.replace('/* CHESO_OVERVIEW_LOGO */ null', () => javascriptLiteral('data:image/png;base64,' + logo))
+  }
   if (chunk === 'plan-accounts') {
+    const styles = await transform(readFileSync(resolve(projectRoot, 'src/plan-settings/quota-finder.css'), 'utf8'), { loader: 'css', minify: true })
+    source = source.replace('/* FINDER_STYLE */', () => styles.code)
     const logo = readFileSync(resolve(projectRoot, 'src/plan-settings/modelgo.svg')).toString('base64')
     source = source.replace('/* MODELGO_LOGO_SOURCE */ null', () => javascriptLiteral('data:image/svg+xml;base64,' + logo))
     source = source.replace('/* SUBSCRIPTION_CATALOG_SOURCE */ {}', () => javascriptLiteral(SUBSCRIPTION_CATALOG))
@@ -338,12 +390,20 @@ for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'comm
     const styles = await transform(readFileSync(resolve(projectRoot, 'src/display/preview.css'), 'utf8'), { loader: 'css', minify: true })
     source = source.replace("'DISPLAY_STYLE_SOURCE'", () => javascriptLiteral(styles.code))
   }
-  if (chunk === 'sidebar-icons') {
+  if (chunk === 'settings-overview') {
+    const styles = await transform(readFileSync(resolve(projectRoot, 'src/settings-overview/usage.css'), 'utf8'), { loader: 'css', minify: true })
+    source = source.replace("'USAGE_STYLE_SOURCE'", () => javascriptLiteral(styles.code))
+  }
+  if (chunk === 'sidebar-icons' || chunk === 'billing-page') {
     const logos = sidebarLogoGeometry(JSON.parse(readFileSync(resolve(projectRoot, 'src/sidebar-icons/logos.json'), 'utf8')))
     source = source.replace('/* ICON_LOGOS_SOURCE */ {}', () => javascriptLiteral(logos))
-    source = source.replace('/* ICON_HELPERS_SOURCE */', readFileSync(resolve(projectRoot, 'src/sidebar-icons/presentation.js'), 'utf8').replace(/^export /gm, ''))
-    const styles = await transform(readFileSync(resolve(projectRoot, 'src/sidebar-icons/style.css'), 'utf8'), { loader: 'css', minify: true })
-    source = source.replace("'SIDEBAR_ICONS_STYLE_SOURCE'", () => javascriptLiteral(styles.code))
+    if (chunk === 'billing-page') {
+      source = source.replace('/* PLAN_CREDIT_SOURCES */', () => readFileSync(resolve(projectRoot, 'src/billing-page/credit-sources.js'), 'utf8'))
+        .replace('/* SCNET_RATES */ {}', () => javascriptLiteral(SCNET_RATE_BY_CANON))
+    }
+    if (chunk === 'sidebar-icons') source = source.replace('/* ICON_HELPERS_SOURCE */', readFileSync(resolve(projectRoot, 'src/sidebar-icons/presentation.js'), 'utf8').replace(/^export /gm, ''))
+    const styles = await transform(readFileSync(resolve(projectRoot, 'src', chunk, 'style.css'), 'utf8'), { loader: 'css', minify: true })
+    source = source.replace(chunk === 'billing-page' ? "'BILLING_STYLE_SOURCE'" : "'SIDEBAR_ICONS_STYLE_SOURCE'", () => javascriptLiteral(styles.code))
   }
   if (chunk === 'peak') {
     source = source.replace('/* PEAK_COMPONENT_SOURCE */', readFileSync(resolve(projectRoot, 'src/peak/component.js'), 'utf8'))
@@ -364,3 +424,13 @@ for (const chunk of ['billing-storage', 'settings-overview', 'statistics', 'comm
   console.log(`✓ lib/client.${chunk}.js ${Buffer.byteLength(code)} bytes (loaded on demand)`)
 }
 await import('./build-model-connect.mjs')
+
+// Check hand-written host modules as well as generated chunks.
+for (const dir of ['lib', 'src', 'test']) {
+  const root = resolve(projectRoot, dir)
+  for (const name of readdirSync(root, { recursive: true })) {
+    if (!/\.[cm]?js$/.test(name)) continue
+    const bytes = readFileSync(resolve(root, name)).byteLength
+    assert.ok(bytes <= 262144, `${dir}/${name} exceeds DSH STORE limit (${bytes} UTF-8 bytes)`)
+  }
+}

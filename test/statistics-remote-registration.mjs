@@ -80,6 +80,18 @@ requireMain.async = async id => {
   return chunks.get(id)
 }
 const ui = baseline ? null : moduleFrom(pluginSource('client.ui.js'), requireMain)
+if (!baseline) {
+  const fiber = { isLive: true, isDisposed: false }
+  let release, unmounted = 0
+  const mounting = ui.apply({
+    fiber, remote: { $mount: () => new Promise(resolve => { release = resolve }) },
+    effect() { assert.fail('a disposed context cannot register new effects') },
+  })
+  fiber.isDisposed = true
+  release(() => { unmounted++ })
+  await mounting
+  assert.equal(unmounted, 1, 'a late remote contribution is released exactly once')
+}
 const main = moduleFrom(pluginSource('client.js'), requireMain)
 const client = new Context()
 client.provide('sessions', {
@@ -112,6 +124,7 @@ class Connection extends Service {
         if (endpoint === 'costMeter/getOpenRouterCatalog') return { ok: true, value: { fetchedAt: '2026-10-09T05:00:00Z', stale: false, error: '', models: [] } }
         if (endpoint === 'costMeter/getRepricingHistory') return { ok: true, value: [] }
         if (endpoint === 'costMeter/getPriceCatalog') return { ok: true, value: buildPriceCatalog() }
+        if (endpoint === 'costMeter/resolveBalancePricing') return { ok: true, value: { ok: true, message: '' } }
         if (endpoint === 'costMeter/releasePriceLock') return { ok: true, value: { ok: payload.args.id !== 'missing', message: payload.args.id, state } }
         if (endpoint === 'costMeter/repriceHistory' || endpoint === 'costMeter/repriceModelHistory') return { ok: true, value: { ok: true, message: 'synthetic recalculation' } }
         if (endpoint === 'costMeter/getContextCosts') return { ok: true, value: getContextCosts(ledger, { get: () => undefined }, payload.args.query) }
@@ -164,8 +177,10 @@ try {
     console.log('[ok] #210 baseline v1.8.1 reproduces duplicate Remote package on ' + req('@deepseek-ai/dsh-api-gateway/package.json').version)
   } else {
     assert.equal(first.store.getSnapshot().status, 'ready', 'initial local read and background refresh both succeed')
-    assert.deepEqual(calls.slice(0, 2).map(([endpoint]) => endpoint), ['costMeter/getLocalState', 'costMeter/getState'])
-    assert.deepEqual(JSON.parse(JSON.stringify(calls[1][1])), {}, 'initial refresh preserves the zero-argument contract')
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.slice(0, 2))), [
+      ['costMeter/getLocalState', {}], ['costMeter/getStateSince', { pricesRev: 'fixture:1' }],
+    ], 'the first quota refresh reuses the complete local price catalog')
+    assert.deepEqual(JSON.parse(JSON.stringify(first.store.getSnapshot().state.config.prices)), JSON.parse(JSON.stringify(config.prices)))
     await first.api.reload()
     assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['costMeter/getStateSince', { pricesRev: 'fixture:1' }])
     assert.deepEqual(JSON.parse(JSON.stringify(first.store.getSnapshot().state.config.prices)), JSON.parse(JSON.stringify(config.prices)), 'omitted prices retain the actual table, not parser defaults')
@@ -264,6 +279,10 @@ try {
     TYPERT.invocations.find(d => d.method === 'getPriceCatalog').result.create().parse(restoredCatalog)
     assert.equal(JSON.stringify(restoredCatalog), JSON.stringify(buildPriceCatalog()), 'lazy catalog survives the shipped pricing gateway and host codec')
     assert.equal((await pricingRpc('getRepricingHistory')).length, 0)
+    const choice = { currency: 'CNY', preference: 'USD', pricesRev: 'test:1', sync: false }
+    assert.equal((await pricingRpc('resolveBalancePricing', choice)).ok, true)
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['costMeter/resolveBalancePricing', { choice }])
+    await assert.rejects(pricingRpc('resolveBalancePricing', { ...choice, sync: 'false' }), /Invalid balance pricing/)
     assert.equal((await pricingRpc('repriceHistory', true)).ok, true)
     assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['costMeter/repriceHistory', { confirmed: true }])
     await assert.rejects(pricingRpc('repriceHistory', 'true'), /Expected confirmation/)

@@ -241,15 +241,15 @@ assert.equal(converged.codingPlans.unknownProvider, undefined)
 console.log('[workbuddy-quota] i18n appears exactly twice (zh+en) & panels literal')
 const i18nSrc = readFileSync(new URL('../src/client/01-open-styles-i18n.js', import.meta.url), 'utf8')
 assert.equal(i18nSrc.split('wbT').length - 1, 2, 'wbT zh+en')
-const indexSrc = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+const messages = readFileSync(new URL('../lib/server-messages.js', import.meta.url), 'utf8')
 for (const key of ['workbuddyNotInstalled', 'workbuddyAuthEncrypted', 'workbuddyTokenExpired', 'workbuddyUnlimited']) {
-  assert.equal(indexSrc.split(`${key}:`).length - 1, 2, `${key} zh+en`)
+  assert.equal(messages.split(`${key}:`).length - 1, 2, `${key} zh+en`)
 }
 const panelsSrc = readFileSync(new URL('../src/client/03-settings-panels-main.js', import.meta.url), 'utf8')
 assert.ok(panelsSrc.includes("{ id: 'workbuddy', labelKey: 'wbT' }"), 'panels row literal')
 
 console.log('[workbuddy-quota] helpers')
-assert.equal(formatWorkBuddyBalance(1234.6), '1,235', 'thousands separator, no duplicated 余额 prefix')
+assert.equal(formatWorkBuddyBalance(1234.6), '1,234.6', 'do not round fractional credits to a whole number before rendering')
 assert.equal(formatWorkBuddyBalance(88), '88')
 assert.ok(normalizeResetAt('2026-11-01T00:00:00Z') !== '')
 assert.deepEqual(textWindowOf('x'), { resetsAt: '', text: 'x' })

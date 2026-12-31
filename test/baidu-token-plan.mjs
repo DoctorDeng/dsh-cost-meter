@@ -18,7 +18,9 @@ const resource = patch => ({ success: true, result: { items: [{ resourceStatus: 
 assert.equal(normalizeBaiduCookie('Cookie: ' + cookie), cookie)
 for (const bad of [null, '', ';;', 'session=', 'sk-bce-test', 'a=b\r\nx=y', 'a=b\0', 'a=b; broken']) assert.equal(normalizeBaiduCookie(bad), null)
 let parsed = parseBaiduTokenPlan(resource(), 'en')
-assert.equal(parsed.windows.monthly.percent, 1.3)
+assert.equal(parsed.windows.monthly.percent, 1.25)
+assert.equal(parsed.windows.monthly.creditUsed, 12.5)
+assert.equal(parseBaiduTokenPlan(resource({ billingMode: 'token', usedTokens: 5, totalTokens: 100 })).windows.monthly.creditUsed, undefined)
 assert.equal(parsed.windows.usage.text, '12.5 / 1,000 credits')
 assert.equal(parsed.windows.monthly.resetsAt, '', 'expiry is not a monthly reset')
 assert.match(parsed.message, /12:00:00.*UTC\+8/)
@@ -47,7 +49,7 @@ globalThis.fetch = async (url, init) => {
 try {
   await assert.rejects(run('sk-bce-test'), /Cookie/)
   assert.equal(requests, 0)
-  assert.equal((await run()).windows.monthly.percent, 1.3)
+  assert.equal((await run()).windows.monthly.percent, 1.25)
   for (const status of [302, 401, 403]) {
     reply = () => new Response(inferenceKey, { status, headers: { location: 'https://example.invalid/' } })
     const before = requests
@@ -132,7 +134,7 @@ vm.runInNewContext(readFileSync(new URL('../lib/client.plan-accounts.js', import
   window: { __ModuleLoader__: { load: value => { factory = value.factory } } },
 })
 const el = (type, props, ...children) => ({ type, props, children })
-const Card = factory(() => ({ createElement: el, useState: value => [value, () => {}], Fragment: 'Fragment' })).mount({
+const Card = factory(() => ({ createElement: el, useState: value => [value, () => {}], useEffect() {}, Fragment: 'Fragment' })).mount({
   useQuotaRefresh: () => [false, null, () => {}], CredentialField: 'CredentialField', QuotaCard: 'QuotaCard',
   resolveLocale: () => 'en', quotaPlacementValue: () => 'both', quotaPlacementOptions: () => [], numInput: () => null,
 })

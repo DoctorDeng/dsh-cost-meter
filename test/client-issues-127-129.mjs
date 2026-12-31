@@ -17,7 +17,7 @@ const tipOf = tree => nodes(tree).find(node => node.type === 'tooltip')?.props.l
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 
 // 每个实例拥有自己的 hook 槽位;effect 依赖变化先 cleanup,异步 setState 支持函数更新。
-function environment(fetchImpl = async () => ({ ok: false })) {
+function environment(fetchImpl = async () => ({ ok: false }), chunkMode = 'normal', chunkReady) {
   let factory, current, nextTimer = 0
   const storage = new Map(), timers = new Map(), requests = []
   const schedule = (fn, delay, repeat) => { const id = ++nextTimer; timers.set(id, { fn, delay, repeat }); return id }
@@ -45,14 +45,35 @@ function environment(fetchImpl = async () => ({ ok: false })) {
       }
     },
   }
+  let codexChunk
+  const trackedFetch = (...args) => { requests.push(args); return fetchImpl(...args) }
   vm.runInNewContext(source.replace('exports.apply = apply', `exports.test = { ${expose.join(', ')} }; exports.apply = apply`), {
-    navigator: { language: 'en' }, console, AbortSignal, crypto: globalThis.crypto,
+    navigator: { language: 'en' }, console, crypto: globalThis.crypto,
+    AbortSignal: chunkMode === 'pending' ? { timeout: () => AbortSignal.timeout(20) } : AbortSignal,
     window: { __ModuleLoader__: { load: value => { factory = value.factory } }, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) } },
-    fetch: (...args) => { requests.push(args); return fetchImpl(...args) },
+    fetch: trackedFetch,
     setTimeout: (fn, delay) => schedule(fn, delay, false), clearTimeout: id => timers.delete(id),
     setInterval: (fn, delay) => schedule(fn, delay, true), clearInterval: id => timers.delete(id),
   })
-  const ui = factory(name => name === 'react' ? React : { Tooltip: 'tooltip' }).test
+  const require = name => name === 'react' ? React : { Tooltip: 'tooltip' }
+  require.async = async path => {
+    assert.equal(path, './client.codex.js')
+    if (chunkMode === 'pending') await (chunkReady ?? new Promise(() => {}))
+    if (chunkMode === 'reject') throw Error('chunk unavailable')
+    if (chunkMode === 'old') return {}
+    if (!codexChunk) {
+      let chunkFactory
+      vm.runInNewContext(readFileSync(new URL('../lib/client.codex.js', import.meta.url), 'utf8'), {
+        window: { __ModuleLoader__: { load: value => { chunkFactory = value.factory } } },
+        fetch: trackedFetch, AbortSignal,
+        setTimeout: (fn, delay) => schedule(fn, delay, false), clearTimeout: id => timers.delete(id),
+      })
+      codexChunk = chunkFactory(require, () => ({ managed: false, track() {} }))
+    }
+    return codexChunk
+  }
+  if (chunkMode === 'missing') delete require.async
+  const ui = factory(require).test
   const instances = []
   const mount = (render, props = {}) => {
     const owner = { hooks: [], cursor: 0, effects: [], dirty: false, disposed: false, props, tree: null }
@@ -73,7 +94,7 @@ function environment(fetchImpl = async () => ({ ok: false })) {
     return owner
   }
   const flush = async () => {
-    for (let n = 0; n < 12; n++) {
+    for (let n = 0; n < 32; n++) {
       await Promise.resolve()
       for (const owner of instances) if (owner.dirty && !owner.disposed) owner.render()
     }
@@ -285,7 +306,7 @@ currentState = { config: { ...config, includeSubagentCost: true }, meta: { now: 
 const onlyChild = e.mount(e.ui.DockLine, { ...props('child-only'), api: { getSessionCost: async () => snapshot(usage(0, 0), child, false) } })
 await e.flush()
 assert.ok(onlyChild.tree, '主会话无投影但子代理有费用时DockLine可见')
-assert.match(textOf(onlyChild.tree), /This session \$1 \(API\)/, '仅子代理场景按真实API费用展示')
+assert.match(textOf(onlyChild.tree), /This session \$1\.00 \(API\)/, '仅子代理场景按真实API费用展示')
 onlyChild.dispose()
 
 // #160: cache reads / (uncached input + cache reads + cache writes), before Input, in the hover line.
@@ -315,28 +336,28 @@ for (const locale of ['en', 'zh']) {
   const dock = e.mount(e.ui.DockLine, p)
   const rowButton = () => nodes(dock.tree).find(node => node.type === 'button')
   const title = tipOf(dock.tree)
-  assert.equal(textOf(dock.tree), locale === 'en' ? 'This session $4 (API) · Plan equiv. $3 · Hit 60.0% · Input 20 · Cache 80 · Output 900' : '本会话 $4(API)· Plan 等值 $3 · 命中 60.0% · 输入 20 · 缓存 80 · 输出 900', 'currency symbol leads, amount and token details join in one official-style row')
+  assert.equal(textOf(dock.tree), locale === 'en' ? 'This session $4.00 (API) · Plan equiv. $3.00 · Hit 60.0% · Input 20 · Cache 80 · Output 900' : '本会话 $4.00(API)· Plan 等值 $3.00 · 命中 60.0% · 输入 20 · 缓存 80 · 输出 900', 'currency symbol leads, amount and token details join in one official-style row')
   assert.equal(rowButton().props['aria-label'], locale === 'en' ? 'Conversation cost details' : '本会话费用明细')
   assert.match(title, /60\.0%/)
   assert.match(title, /custom:model \$7/)
   dockConfig = { ...dockConfig, sessionCostCompact: true }
   dock.render()
-  assert.equal(textOf(dock.tree), locale === 'en' ? 'This session $4 (API) · Plan equiv. $3' : '本会话 $4(API)· Plan 等值 $3')
+  assert.equal(textOf(dock.tree), locale === 'en' ? 'This session $4.00 (API) · Plan equiv. $3.00' : '本会话 $4.00(API)· Plan 等值 $3.00')
   assert.equal(tipOf(dock.tree), title, 'compact hover preserves full token/cache hit and model details')
   dockConfig = { ...dockConfig, showTotalWithPlan: true }
   dock.render()
-  assert.equal(textOf(dock.tree), locale === 'en' ? 'This session $7' : '本会话 $7')
+  assert.equal(textOf(dock.tree), locale === 'en' ? 'This session $7.00' : '本会话 $7.00')
   assert.match(tipOf(dock.tree), /60\.0%/)
   assert.doesNotMatch(tipOf(dock.tree), /Plan/)
   dockConfig = { ...dockConfig, sessionCostCompact: false }
   dock.render()
-  assert.equal(textOf(dock.tree), locale === 'en' ? 'This session $7 · Hit 60.0% · Input 20 · Cache 80 · Output 900' : '本会话 $7 · 命中 60.0% · 输入 20 · 缓存 80 · 输出 900')
+  assert.equal(textOf(dock.tree), locale === 'en' ? 'This session $7.00 · Hit 60.0% · Input 20 · Cache 80 · Output 900' : '本会话 $7.00 · 命中 60.0% · 输入 20 · 缓存 80 · 输出 900')
   assert.match(tipOf(dock.tree), /60\.0%/, 'turning compact off immediately restores token details')
   dock.dispose()
 
   const outputOnly = e.mount(e.ui.DockLine, { sessionId: 'dock-output', useProjection: () => ({ ...usage(0, 1), output: 10 }),
     useCost: pick => pick({ state: { config: { ...dockConfig, sessionCostCompact: true } } }) })
-  assert.equal(textOf(outputOnly.tree), locale === 'en' ? 'This session $1' : '本会话 $1')
+  assert.equal(textOf(outputOnly.tree), locale === 'en' ? 'This session $1.00' : '本会话 $1.00')
   assert.match(tipOf(outputOnly.tree), /—/, 'output-only sessions retain the unknown hit rate on hover')
   outputOnly.dispose()
 
@@ -344,7 +365,7 @@ for (const locale of ['en', 'zh']) {
     useCost: pick => pick({ state: { config: { ...dockConfig, sessionCostCompact: true, includeSubagentCost: true } } }),
     api: { getSessionCost: async () => snapshot(usage(80, 8, 8), usage(20, 2, 2)) } })
   await e.flush()
-  assert.equal(textOf(childCost.tree), locale === 'en' ? 'This session $10' : '本会话 $10', 'compact uses retained ledger plus subagents, not stale projection')
+  assert.equal(textOf(childCost.tree), locale === 'en' ? 'This session $10.00' : '本会话 $10.00', 'compact uses retained ledger plus subagents, not stale projection')
   assert.match(tipOf(childCost.tree), /100/)
   assert.doesNotMatch(tipOf(childCost.tree), /999/)
   childCost.dispose()
@@ -443,8 +464,8 @@ assert.ok(subCard.tree)
 assert.match(textOf(subCard.tree), /5h/)
 assert.match(textOf(subCard.tree), /7d/)
 assert.match(textOf(subCard.tree.props.label), /Weekly quota/)
-assert.match(textOf(subCard.tree), /60% remaining/)
-assert.match(textOf(subCard.tree), /20% remaining/)
+assert.match(textOf(subCard.tree), /60\.00% remaining/)
+assert.match(textOf(subCard.tree), /20\.00% remaining/)
 assert.equal(nodes(subCard.tree).filter(node => node.props.className === 'cm-bbox-fill').map(node => node.props.style.width).join(','), '60%,20%', 'Codex progress uses remaining quota for each actual window')
 assert.doesNotMatch(subCard.tree.children[0].props.className, /warn|over/, 'a low weekly balance cannot recolor the whole card')
 assert.deepEqual(nodes(subCard.tree).filter(node => node.props.className?.startsWith('cm-mm-row')).map(node => node.props.className), ['cm-mm-row', 'cm-mm-row warn'])
@@ -477,7 +498,7 @@ for (const locale of ['en', 'zh']) {
   recovery.ui.codexQuotaCache.fetchedAt -= 61_000
   await recovery.tick(60_000)
   assert.equal(calls, 2, 'the minute retry recovers without remounting or toggling settings')
-  assert.match(textOf(card.tree), locale === 'en' ? /80% remaining/ : /剩余 80%/)
+  assert.match(textOf(card.tree), locale === 'en' ? /80\.00% remaining/ : /剩余 80\.00%/)
   await recovery.tick(60_000)
   assert.equal(calls, 2, 'successful data remains cached for five minutes')
   recovery.ui.codexQuotaCache.fetchedAt -= 301_000
@@ -488,7 +509,7 @@ for (const locale of ['en', 'zh']) {
   assert.match(textOf(card.tree), locale === 'en' ? /sign in.*retry/ : /登录.*重试/)
   signedIn = true
   card.tree.props.onClick(); await recovery.flush()
-  assert.match(textOf(card.tree), locale === 'en' ? /80% remaining/ : /剩余 80%/, 'clicking the fallback retries immediately, bypassing the failure cache')
+  assert.match(textOf(card.tree), locale === 'en' ? /80\.00% remaining/ : /剩余 80\.00%/, 'clicking the fallback retries immediately, bypassing the failure cache')
   recovery.dispose()
   assert.equal(recovery.timers.size, 0, 'unmount removes all quota timers')
 }
@@ -501,13 +522,13 @@ for (const locale of ['en', 'zh']) {
   const state = { config: { ...config, codexQuotaEnabled: true } }
   const card = preview.mount(preview.ui.CodexPlanBox, { state, wide: true, preview: true })
   card.render({ state: { ...state, displayPreviewCodex: { status: 'ok', windows: { weekly: { percent: 42 } } } }, wide: true, preview: true })
-  assert.match(textOf(card.tree), /58%/)
+  assert.match(textOf(card.tree), /58\.00%/)
   card.tree.children[0].props.onClick(); await preview.flush(); await preview.tick(60_000)
   Object.assign(preview.ui.codexQuotaCache, { status: 'ok', windows: { weekly: { percent: 75 } } })
   card.render({ state, wide: true, preview: true })
-  assert.match(textOf(card.tree), /25%/, 'current-data preview reads the current cache without mounting a query')
+  assert.match(textOf(card.tree), /25\.00%/, 'current-data preview reads the current cache without mounting a query')
   card.render({ state: { config: { ...state.config, codexQuotaSource: 'subscription' } }, wide: true, preview: true })
-  assert.doesNotMatch(textOf(card.tree), /25%/, 'a preview cannot show quota belonging to a previously selected source')
+  assert.doesNotMatch(textOf(card.tree), /25\.00%/, 'a preview cannot show quota belonging to a previously selected source')
   assert.equal(calls, 0); assert.equal(preview.requests.length, 0); assert.equal(preview.timers.size, 0)
   preview.dispose()
 }
@@ -516,6 +537,53 @@ for (const locale of ['en', 'zh']) {
 const connectReply = remainingPercent => ({ ok: true, json: async () => ({ status: 'signed-in', usage: {
   rateLimits: [{ id: 'codex', windows: [{ windowSeconds: 604800, remainingPercent }] }],
 } }) })
+// Connect must still work when optional Codex UI code is unavailable.
+for (const mode of ['missing', 'reject', 'old', 'pending']) {
+  for (const source of ['connect', 'auto']) {
+    const env = environment(async () => connectReply(75), mode)
+    let timer
+    try {
+      const stuck = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('quota request stuck: ' + mode + '/' + source)), 2000)
+      })
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        await Promise.race([env.ui.fetchCodexQuota(true, true, source), stuck])
+        assert.equal(env.ui.codexQuotaCache.provider, 'connect', mode + '/' + source)
+        assert.equal(env.ui.codexQuotaCache.windows.weekly.percent, 25)
+        assert.equal(env.ui.codexQuotaCache.inFlight, null)
+        assert.equal(env.requests.filter(([url]) => url === '/plugins/dsh-openai-codex/auth/status').length, attempt)
+      }
+      const state = { config: { ...config, codexQuotaEnabled: true, codexQuotaSource: source,
+        quotaStrip: { enabled: true, budget: false, go: false, plans: false } } }
+      const card = env.mount(env.ui.CodexPlanBox, { state, wide: true })
+      const strip = env.mount(env.ui.QuotaStrip, { wide: true, useCost: pick => pick({ state }) })
+      await env.flush()
+      assert.match(textOf(card.tree), /75\.00%/, mode + '/' + source + ' sidebar')
+      assert.match(textOf(strip.tree), /Codex/, mode + '/' + source + ' strip')
+      assert.equal(env.requests.length, 2, 'cached windows should render without a new request')
+    } finally { clearTimeout(timer); env.dispose() }
+  }
+}
+// A late chunk must not start a refresh or bridge read after the caller timed out.
+for (const [source, path, method] of [
+  ['chatgpt', '/api/dsh-chatgpt-subscription/quota/refresh', 'POST'],
+  ['chatgpt-sub', '/_dsh/dsh-chatgpt-sub/getCodexBridgeStatus', 'GET'],
+]) {
+  const ready = deferred()
+  const late = environment(async () => ({ ok: false }), 'pending', ready.promise)
+  let timer
+  try {
+    await Promise.race([late.ui.fetchCodexQuota(true, true, source), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('missing chunk timeout')), 2000)
+    })])
+    assert.equal(late.ui.codexQuotaCache.inFlight, null)
+    ready.resolve()
+    await late.flush()
+    assert.equal(late.requests.length, 0, 'late chunk must not refresh a stale request')
+    await late.ui.fetchCodexQuota(true, true, source)
+    assert.deepEqual(late.requests.map(([url, options]) => [url, options.method ?? 'GET']), [[path, method]])
+  } finally { clearTimeout(timer); late.dispose() }
+}
 const oldConnect = deferred(), newSubscription = deferred()
 const race = environment(() => oldConnect.promise)
 let raceRpcCalls = 0
@@ -551,11 +619,16 @@ assert.equal(reverse.ui.codexQuotaCache.source, 'connect')
 reverse.dispose()
 
 for (const result of [null, { ok: false }, subscriptionReply(undefined)]) {
-  const fallback = environment(async () => connectReply(75))
+  const fallback = environment(async url => {
+    if (url === '/_dsh/dsh-chatgpt-sub/getCodexBridgeStatus') return { ok: true, json: async () => ({ ok: false, bound: false }) }
+    if (url.startsWith('/api/dsh-chatgpt-subscription/')) return { ok: true, json: async () => ({ ok: true, value: { authenticated: false } }) }
+    return connectReply(75)
+  })
   fallback.ui.codexQuotaCache.rpc = { call: async () => result }
   await fallback.ui.fetchCodexQuota(false, true, 'auto')
   assert.equal(fallback.ui.codexQuotaCache.windows.weekly.percent, 25)
-  assert.equal(fallback.requests.length, 1, 'auto falls back when the subscription RPC is missing, fails or has no supported windows')
+  assert.equal(fallback.ui.codexQuotaCache.provider, 'connect')
+  assert.deepEqual(fallback.requests.map(([url]) => url), ['/_dsh/dsh-chatgpt-sub/getCodexBridgeStatus', '/api/dsh-chatgpt-subscription/status', '/plugins/dsh-openai-codex/auth/status'], 'auto probes unbound/unauthenticated HTTP sources in order before falling back to connect')
   fallback.dispose()
 }
 
@@ -628,7 +701,7 @@ const translationProps = { ...gatewayProps(), snapshot: { accounts: [translatedA
   state: { config: { ...config, locale: 'zh', activeLocale: 'zh' } } }
 const translationText = () => textOf(card.tree)
 card.render(translationProps)
-for (const label of ['总积分', '附加积分', '0 credits left', '7 days', 'Custom credits', 'Credits']) {
+for (const label of ['总积分', '附加积分', '0.00 credits left', '7 days', 'Custom credits', 'Credits']) {
   assert.ok(translationText().includes(label), 'sidebar quota label: ' + label)
 }
 card.render({ ...translationProps, wide: false,

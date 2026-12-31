@@ -6,9 +6,23 @@ Screenshots use sample data. Select an image for full resolution.
 
 ## Conversations and calls
 
+The **Conversation**, **Today** and **All time** views in **Billing** hide the chat composer so charts and records extend to the bottom of the pane. Return to chat to continue editing your draft. Pending approvals, plan reviews and questions remain available.
+
 Composer, header and turn cost entries have independent switches. Open a conversation’s details to view categories, treemaps, agent ownership or a step heatmap, then inspect each call’s rates, tokens, inputs and tool results.
 
-[Statistics and call details](billing-statistics.md#english) · [Context costs](context-costs-design.md)
+On hosts with conversation tabs, **Billing** shows usage, categories, input and output costs, call trends, ownership and records together. In **Cost by category**, switch between **Categories**, **Ownership** and **Step heatmap** in place. Select a heatmap cell for step details and press Esc to return. Individual calls still show the provider and model. The tab uses the same treemap as the cost dialog. It shows known costs by activity by default. Select a group header to zoom in, or a colored tile to filter the steps below. In **By agent**, select a member header to see their activities. The expand button opens the full chart. The ownership panel lists each member’s own costs. With four or more active members, it spans the full width and compares the main conversation with the combined member total. Members appear in columns ranked by their own costs. Select a name to see only that member’s steps. The **Ownership** tree in the category card includes descendants. **Include subagents** also updates the composer total and leaves recorded charges unchanged.
+
+**Conversation** shares the original dialog’s cost basis. Choose API cost, Plan equivalent or both. The chart spans every call in that selection. Switch between cost, tokens and cache hit rate. Focus the chart and use the arrow keys, Home or End to select a call, then press Enter to inspect it. For histories with large spikes, you can switch between square-root and linear scales. Scroll down to see multiple rows of records. Paging the list keeps the full chart in view when you scroll back up. Select a step or call to check usage and rates. **View call content** loads its contents on demand. Charts use available call logs and flag missing prices. Percentages use known costs. Exports retain both amounts.
+
+**Today** compares usage so far with yesterday’s full day and the average of the previous seven calendar days. Inspecting earlier bars keeps rankings and exports limited to today.
+
+**All time** covers the retained ledger. For longer histories, use the last 7 or 30 days. The chart shows the peak day, the calendar-day average and the number of days with calls. Select a bar to inspect its day or date range.
+
+Both views let you chart cost, calls or tokens. Select a model to filter the results, then a conversation to inspect its calls. Changing the cost basis preserves both filters. The total combines API cost and Plan usage valued at API rates. Calls and tokens span all cost bases.
+
+Below the ownership panel, switch between **Steps**, **Calls**, **By turn** and **By type**. Selecting a member filters only the steps.
+
+[Conversation and turn details](screenshots/billing-tab-en.png) · [Today](screenshots/billing-today-en.png) · [All-time summary](screenshots/billing-summary-en.png) · [Statistics and call details](billing-statistics.md#english) · [Context costs](context-costs-design.md)
 
 [![DeepSeek Harness desktop showing the account balance, turn cost and Codex quotas](images/conversation-light.png)](images/conversation-light.png)
 
@@ -24,7 +38,9 @@ Composer, header and turn cost entries have independent switches. Open a convers
 
 Today’s sessions and rankings use current session titles. Enable subagent costs to roll ordinary subagent usage into the parent in both views. Expand the Mnemon idle review group to inspect individual runs. To group other plugins, enter one `prefix=label` rule per line under Background task owner ID prefixes in Display settings, for example `daily-review-owner-=Daily review`.
 
-Expand Turn cost for separate subagent and background charges. Background runs are matched by start time to the most recent main turn in the same workspace. They may be unrelated. The latest open turn refreshes about every eight seconds. These extras appear only in the expanded total and are never written back to the ledger.
+**Include subagents in session cost** turns on for new installations and once on upgrade, even if previously disabled. The plugin remembers your choice thereafter. **Turn cost** includes the main conversation and calls from subagents, including nested ones, within the turn’s start and end times. Click **Subagents included** in the conversation’s **Billing** tab to show only the main conversation. Expand the amount to see subagent charges separately. The setting leaves the ledger unchanged.
+
+Background tasks appear separately in the expanded details and never count toward Turn cost. Their start times determine which main turn in the same workspace they appear under. They may be unrelated to that turn. The latest turn refreshes about every eight seconds while expanded.
 
 Filter costs by date, provider and model. Inspect API charges, Plan equivalents, cache hit rates, token composition and model rankings. Budgets cover today, the current month, all time or custom dates and warn at configured thresholds. Export cost records for one or all retained conversations as CSV summaries, per-call CSV or JSON.
 
@@ -39,6 +55,8 @@ Filter costs by date, provider and model. Inspect API charges, Plan equivalents,
 | [![Cache and model statistics](images/efficiency.png)](images/efficiency.png) | [![Conversation export](images/export.png)](images/export.png) |
 
 ## Subscription quotas and balances
+
+In Settings → Cost → Quotas, turning on **Check quota** expands the [provider card](images/quota-cards-en.png). Turning it off collapses the card. Click the blue arrow or provider name to show or hide settings without changing the switch.
 
 Plan cards display usage windows, percentages and reset times. Enabled cards retain their status and retry action when credentials are missing or queries fail. Sources include Codex / ChatGPT subscriptions, OpenCode Go, Coding Plan providers and WorkBuddy credits. CLIProxyAPI and Antigravity-Manager show per-account quotas. Custom balances support HTTP endpoints, credential references, response extraction and dashboard links.
 
@@ -88,7 +106,9 @@ The catalog groups models by provider, with automatic matching, manual mappings 
 
 ## Historical usage and storage
 
-The usage page includes token heatmaps, daily history, model statistics and estimated tokens and equivalent costs per 1% of quota and for the full quota window. Import pre-installation conversations, configure retention and preview cleanup. JSONL and better-session SQLite backends are supported, together with read-only usage snapshots from external tools. Editing prices preserves historical amounts; explicit repricing requires confirmation and creates a backup.
+Below the token heatmap, Usage shows today's top three models by token count. Shares include all visible models in the selected period. If today has no model data, the view defaults to the last 90 days. History shows the last three active dates, and Today's sessions lists the three busiest sessions by token count. Expand either section for a daily breakdown or the all-time session ranking. Token Plan shows up to three windows with the highest percentages used. Expand it for token and equivalent cost estimates per 1% of quota and for the full window.
+
+Open Billing history storage to configure retention and preview cleanup. Open History data to import pre-installation conversations. JSONL and better-session SQLite backends are supported, together with read-only usage snapshots from external tools. Editing prices preserves historical amounts. Explicit repricing requires confirmation and creates a backup.
 
 [Plan statistics](token-plan-stats.md#english) · [Retention](pricing-history-storage.md) · [Repricing](model-history-repricing.md) · [SQLite sessions](better-session.md) · [External usage](external-usage.md)
 

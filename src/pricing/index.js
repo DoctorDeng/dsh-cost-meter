@@ -102,6 +102,27 @@ window.__ModuleLoader__.load({
         .cm-scope-option[aria-checked=true]:before{content:'✓'}
         .cm-scope-option[data-local]{border-top:1px solid var(--dsw-alias-border-l1);margin-top:3px}
         .cm-scope-info{border-top:1px solid var(--dsw-alias-border-l1);margin-top:4px;padding:7px 9px 3px;color:var(--dsw-alias-label-secondary);font-size:12px}
+        .cm-overview-tools{display:flex;align-items:flex-start}
+        .cm-overview-tools>.cm-scope{flex:none}
+        .cm-cheso-space{flex:1 1 0;min-width:0;container:cm-cheso / inline-size}
+        /* Use only the existing gap after the tabs. Leave messages and the project picker clear. */
+        .cm-cheso{display:none;position:relative;align-items:center;width:min(448px,100% - 16px);height:54px;margin-block-start:-26px;inset-block-start:3px;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
+        @container cm-cheso (min-width:430px){.cm-tabs-row+.cm-overview-grid .cm-cheso{display:flex}}
+        .cm-cheso-copy{position:relative;padding-inline-start:38px;padding-block-end:14px}
+        .cm-cheso-title{display:flex;align-items:center;gap:8px;height:18px;font-size:13px;font-weight:500;line-height:20px;color:color-mix(in srgb,var(--dsw-alias-label-primary) 82%,var(--dsw-alias-label-secondary))}
+        .cm-cheso-link{display:inline-flex;align-items:center;color:inherit;text-decoration:none;border-radius:4px}
+        .cm-cheso-link img{position:absolute;inset-inline-start:-4px;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:8px;filter:contrast(1.05)}
+        .cm-cheso-tag{color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,var(--dsw-alias-label-secondary) 8%,transparent);font-size:10.5px;font-weight:400;line-height:16px;padding-inline:5px;border-radius:4px}
+        .cm-cheso-offer{width:max-content;font-size:12px;line-height:22px;color:var(--dsw-alias-label-primary);font-weight:600}
+        .cm-cheso-offer strong{color:#315ee8;font-weight:700;-webkit-text-stroke:.25px currentColor}
+        .cm-cheso-caption{position:absolute;bottom:0;width:max-content;font-size:10px;line-height:14px;color:color-mix(in srgb,var(--dsw-alias-label-secondary) 67%,var(--dsw-alias-label-tertiary))}
+        .cm-cheso-action{display:inline-flex;align-items:center;gap:2px;position:absolute;inset-inline-start:calc(100% + 4px);bottom:14px;color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 80%,var(--dsw-alias-label-primary));font-size:12px;font-weight:500;line-height:22px;padding-inline:9px 7px;border-radius:6px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent)}
+        .cm-cheso-close{display:flex;align-items:center;justify-content:center;position:absolute;top:calc(50% - 12px);transform:translateY(-50%);inset-inline-end:2px;box-sizing:border-box;width:32px;height:32px;padding:0;margin:0;border:3px solid transparent;background:transparent;background-clip:padding-box;border-radius:9px;color:color-mix(in srgb,var(--dsw-alias-label-secondary) 80%,var(--dsw-alias-label-tertiary));cursor:pointer}
+        .cm-cheso-close:hover{background-color:color-mix(in srgb,var(--dsw-alias-label-secondary) 9%,transparent);color:var(--dsw-alias-label-primary)}
+        .cm-cheso-link:is(:hover,:focus-visible) .cm-cheso-action{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 16%,transparent)}
+        .cm-cheso-link:focus-visible,.cm-cheso-link:focus-visible .cm-cheso-action,.cm-cheso-close:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+        html[data-theme=dark] .cm-cheso-offer strong{color:var(--dsw-alias-state-business-primary)}
+        html[data-theme=dark] .cm-cheso-link img{inset-inline-start:0;width:31px;height:31px;border-radius:7px}
       `
       return text
     }
@@ -134,6 +155,12 @@ window.__ModuleLoader__.load({
       return value
     } }
     const boolSchema = { parse: value => { if (typeof value !== 'boolean') throw new Error('Expected confirmation'); return value } }
+    const balancePricingSchema = { parse: value => {
+      if (!['USD', 'CNY'].includes(value?.currency) || !['USD', 'CNY'].includes(value.preference)
+        || typeof value.pricesRev !== 'string' || !value.pricesRev.length || value.pricesRev.length > 128
+        || typeof value.sync !== 'boolean' || Object.keys(value).length !== 4) throw new Error('Invalid balance pricing choice')
+      return value
+    } }
     const modelSchema = { parse: value => { if (typeof value !== 'string' || value.length > 2048 || value.indexOf(':') <= 0 || value.endsWith(':') || /[\r\n]/.test(value)) throw new Error('Expected channel/model'); return value } }
     const catalogSchema = { parse: value => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid price catalog')
@@ -141,6 +168,8 @@ window.__ModuleLoader__.load({
     } }
     const codec = (name, schema) => ({ mode: 'strict', typeSymbol: 'dsh-cost-meter#' + name, schema, create: () => schema })
     const CONTRIBUTION = { package: 'dsh-cost-meter-pricing', face: 'host', descriptors: [
+      { id: 'dsh-cost-meter#costMeter/resolveBalancePricing', service: 'costMeter', namespace: 'costMeter', method: 'resolveBalancePricing', invocation: { kind: 'direct' },
+        parameters: [{ name: 'choice', wire: 'choice', source: 'json', codec: codec('BalancePricingChoice', balancePricingSchema) }], result: codec('FetchPricesResult', resultSchema) },
       { id: 'dsh-cost-meter#costMeter/getPriceCatalog', service: 'costMeter', namespace: 'costMeter', method: 'getPriceCatalog', invocation: { kind: 'direct' }, parameters: [], result: codec('PriceCatalog', catalogSchema) },
       { id: 'dsh-cost-meter#costMeter/getRepricingHistory', service: 'costMeter', namespace: 'costMeter', method: 'getRepricingHistory', invocation: { kind: 'direct' }, parameters: [], result: codec('RepricingHistory', historySchema) },
       { id: 'dsh-cost-meter#costMeter/repriceHistory', service: 'costMeter', namespace: 'costMeter', method: 'repriceHistory', invocation: { kind: 'direct' }, parameters: [{ name: 'confirmed', wire: 'confirmed', source: 'json', codec: codec('RepricingConfirmation', boolSchema) }], result: codec('FetchPricesResult', resultSchema) },
@@ -1115,7 +1144,7 @@ window.__ModuleLoader__.load({
       const money = (row, field) => {
         const suffix = state.config.currency === 'CNY' ? 'Cny' : state.config.currency === 'EUR' ? 'Eur' : ''
         const native = suffix && row[field + suffix], rate = Number(state.config.exchangeRate)
-        return formatMoneyUsd(typeof native === 'number' && rate > 0 ? native / rate : row[field], state.config)
+        return formatMoneyUsd(typeof native === 'number' && rate > 0 ? native / rate : row[field], state.config, true)
       }
       const allLabel = uiText(en, '全部模型', 'All models')
       const reasons = { dynamicQuote: uiText(en, '保留已入账的动态报价', 'Recorded dynamic quote'), auxiliaryUsage: uiText(en, '标题或重试请求缺少逐次用量，无法确定费用', 'Missing per-call usage for title or retry requests'), usage: uiText(en, '用量不一致', 'Usage differs'), ledgerModelMissing: uiText(en, '账本缺少此模型', 'Model missing from ledger'), logModelMissing: uiText(en, '日志缺少此模型', 'Model missing from logs'), dayModelMissing: uiText(en, '当日汇总缺少此模型', 'Model missing from daily totals'), logMissing: uiText(en, '无可回放日志', 'No replayable logs') }
@@ -1186,6 +1215,130 @@ window.__ModuleLoader__.load({
               [['auto', text('自动', 'Automatic')], ['plan', text('Plan 订阅', 'Plan subscription')], ['api', text('API 按量', 'Metered API')]].map(([value, label]) => el('option', { value, key: value }, label))))))
     }
 
+    const chesoOverviewUrl = 'https://cheso.ai/login/i/R5QBHV'
+    const chesoLogo = /* CHESO_OVERVIEW_LOGO */ null
+    // One seven-day campaign in Beijing time, irrespective of the viewer's time zone.
+    const chesoStart = Date.parse('2027-01-04T00:00:00+08:00')
+    const chesoEnd = Date.parse('2027-01-11T00:00:00+08:00')
+    const inCampaign = now => now >= chesoStart && now < chesoEnd
+    // Preserve the pre-schedule key. Neither the campaign nor a plugin upgrade resets it.
+    const dismissedKey = 'dsh-cost-meter:cheso-overview-dismissed'
+    const dismissListeners = new Set()
+    let dismissedInMemory = false
+    function hasDismissal(storage) {
+      try { return window[storage].getItem(dismissedKey) === '1' } catch { return false }
+    }
+    const locallyDismissed = () => dismissedInMemory || hasDismissal('localStorage') || hasDismissal('sessionStorage')
+    function rememberDismissal() {
+      dismissedInMemory = true
+      try { localStorage.setItem(dismissedKey, '1') } catch {
+        // Preserve a reload in the same tab even if persistent web storage is blocked.
+        try { sessionStorage.setItem(dismissedKey, '1') } catch { /* The host also saves this preference. */ }
+      }
+      for (const notify of dismissListeners) notify(true)
+    }
+    function OverviewSponsor({ label, trigger, saved, api }) {
+      const [hidden, setHidden] = useState(() => saved === true || locallyDismissed())
+      const [active, setActive] = useState(() => inCampaign(Date.now()))
+      // Only the closing window writes. Migrate pre-upgrade markers on mount,
+      // without treating a storage event from a different window as a new click.
+      const [pending, setPending] = useState(hidden && saved !== true)
+      useEffect(() => {
+        if (!pending || saved !== false) return
+        // Retry a temporary host disconnect without blocking the UI or polling forever.
+        const delays = [500, 2000, 8000]
+        let disposed = false, timer, attempts = 0
+        const write = async () => {
+          try {
+            await api.updateConfig({ chesoDismissed: true })
+            if (!disposed) setPending(false)
+          } catch {
+            if (disposed) return
+            if (attempts < delays.length) timer = setTimeout(write, delays[attempts++])
+            else window.addEventListener('online', write, { once: true })
+          }
+        }
+        void write()
+        return () => {
+          disposed = true
+          clearTimeout(timer)
+          window.removeEventListener('online', write)
+        }
+      }, [pending, api, saved])
+      useLayoutEffect(() => {
+        if (hidden || saved === true) {
+          rememberDismissal()
+          setHidden(true)
+          return
+        }
+        let timer
+        const refresh = () => {
+          clearTimeout(timer)
+          if (locallyDismissed()) return setHidden(true)
+          const now = Date.now()
+          setActive(inCampaign(now))
+          if (now >= chesoEnd) return
+          const next = now < chesoStart ? chesoStart : chesoEnd
+          timer = setTimeout(refresh, Math.min(next - now, 0x7fffffff))
+        }
+        const sync = event => {
+          if (event.key === dismissedKey && event.newValue === '1') setHidden(true)
+        }
+        dismissListeners.add(setHidden)
+        window.addEventListener('storage', sync)
+        window.addEventListener('pageshow', refresh)
+        window.addEventListener('focus', refresh)
+        document.addEventListener('visibilitychange', refresh)
+        refresh()
+        return () => {
+          clearTimeout(timer)
+          dismissListeners.delete(setHidden)
+          window.removeEventListener('storage', sync)
+          window.removeEventListener('pageshow', refresh)
+          window.removeEventListener('focus', refresh)
+          document.removeEventListener('visibilitychange', refresh)
+        }
+      }, [hidden, saved])
+      if (hidden || saved !== false || !active || !inCampaign(Date.now()) || !chesoLogo) return null
+      const hide = () => {
+        rememberDismissal()
+        setPending(true)
+        trigger.current?.focus({ preventScroll: true })
+      }
+      const close = label('关闭这条赞助', 'Dismiss this sponsor')
+      const icon = (size, d) => el('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true,
+        stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none',
+      }, el('path', { d }))
+      return el('div', { className: 'cm-cheso-space' },
+        el('aside', { className: 'cm-cheso', 'aria-label': label('赞助', 'Sponsored') },
+          el('div', { className: 'cm-cheso-copy' },
+            el('div', { className: 'cm-cheso-title' },
+              el('a', { className: 'cm-cheso-link', href: chesoOverviewUrl, target: '_blank', rel: 'sponsored noopener noreferrer' },
+                el('img', { alt: '', src: chesoLogo }), 'Cheso AI',
+                el('span', { className: 'cm-cheso-action' }, label('去试试', 'Try it'), icon(13, 'M4 12L12 4M4.7 4H12V11.3'))),
+              el('span', { className: 'cm-cheso-tag' }, label('赞助', 'Sponsored'))),
+            el('div', { className: 'cm-cheso-offer' }, label('腾讯Cheso创意平台，注册即享 ', 'Tencent Cheso · Sign up for '),
+              el('strong', null, label('2000 AI积分', '2,000 AI credits')), label('！', '!')),
+            el('div', { className: 'cm-cheso-caption' },
+              label('一句话生成 PPT、海报、图片、视频与动效，轻松实现创意', 'Create slides, posters, images, videos and animations with a prompt.'))),
+          el('button', { className: 'cm-cheso-close', type: 'button', title: close, 'aria-label': close, onClick: hide },
+            icon(16, 'M3.5 3.5l9 9m0-9-9 9'))))
+    }
+
+    // Older hosts assign p1, p2, ... in list order. Only persist stable,
+    // account-bound host ids, 'local' or '' (all projects).
+    const projectScopeKey = 'dsh-cost-meter:overview-project-scope'
+    function persistentScope(value) {
+      return value === 'local' || /^s[0-9a-f]{32}$/.test(value) ? value : ''
+    }
+    function readProjectScope() {
+      try { return persistentScope(window.localStorage?.getItem(projectScopeKey)) } catch { return '' }
+    }
+    function rememberProjectScope(value) {
+      try { window.localStorage?.setItem(projectScopeKey, persistentScope(value)) } catch { /* Storage is optional. */ }
+    }
+
     // The scope belongs only to the three overview cards. Never substitute a
     // Platform total into the local ledger, sessions, budget or sidebar.
     function ProjectScope({ state, api, resolveLocale, project, setProject }) {
@@ -1209,12 +1362,12 @@ window.__ModuleLoader__.load({
           if (reserved.has(name || unnamed)) duplicates.add(name || unnamed)
           reserved.add(name || unnamed)
         }
-        for (const { id, name } of rows) {
+        for (const [index, { id, name }] of rows.entries()) {
           if (!id) continue
           let title = name || unnamed
           if (duplicates.has(title)) {
             // Put the local ordinal first so it survives truncation in the trigger.
-            do { title = '#' + id.slice(1) + ' ' + title } while (reserved.has(title))
+            do { title = '#' + index + ' ' + title } while (reserved.has(title))
             reserved.add(title)
           }
           names.set(id, title)
@@ -1225,7 +1378,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         let mounted = true, loading = false
         const parent = root.current.ownerDocument
-        const discard = prev => prev?.selected ? { selected: prev.selected } : null
+        const discard = prev => persistentScope(prev?.selected) ? { selected: prev.selected } : null
         async function refresh() {
           if (loading || parent.visibilityState === 'hidden') return
           loading = true
@@ -1233,9 +1386,13 @@ window.__ModuleLoader__.load({
             const data = await api.deepseekProjects()
             if (!mounted || parent.visibilityState === 'hidden') return
             setStatus(data.status)
-            setProject(prev => data.status === 'ready' && data.validUntil > Date.now()
-              ? { ...data, selected: prev?.selected === 'local' || data.rows.some(row => row.id === prev?.selected) ? prev.selected : '' }
-              : discard(prev))
+            setProject(prev => {
+              if (!(data.status === 'ready' && data.validUntil > Date.now())) return discard(prev)
+              // A remount has no previous selection; restore the last choice only
+              // while the platform still offers that project (or it is local).
+              const wanted = prev?.selected ?? readProjectScope()
+              return { ...data, selected: wanted === 'local' || data.rows.some(row => row.id === wanted) ? wanted : '' }
+            })
           } catch {
             if (mounted) { setProject(discard); setStatus('unavailable') }
           } finally { loading = false }
@@ -1286,7 +1443,10 @@ window.__ModuleLoader__.load({
         type: 'button', role: 'menuitemradio', key: value, className: 'cm-scope-option',
         'aria-checked': value === selected, 'data-local': value === 'local' ? '' : undefined,
         onClick: () => {
-          if (rows) setProject(prev => prev && ({ ...prev, selected: value }))
+          if (rows) {
+            setProject(prev => prev && ({ ...prev, selected: value }))
+            rememberProjectScope(value)
+          }
           close()
         },
       }, name)
@@ -1303,7 +1463,7 @@ window.__ModuleLoader__.load({
           : status === 'local' ? label('当前汇总本机 DSH 用量。登录 DSH 后可按项目查看。', 'Local DSH only. Sign in to DSH to filter by project.')
             : label('项目用量暂不可用，当前显示本机 DSH。', 'Platform usage unavailable. Showing local DSH.')
       const scope = label('项目范围', 'Project scope')
-      return el('div', { className: 'cm-scope', ref: root },
+      const picker = el('div', { className: 'cm-scope', ref: root },
         el('button', { ref: trigger, className: 'cm-scope-trigger', type: 'button', title: title + ' · ' + info,
           'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-controls': open ? id : undefined, 'aria-label': scope + ' · ' + title,
           onClick: () => setOpen(v => !v) }, el('span', null, title)),
@@ -1311,9 +1471,11 @@ window.__ModuleLoader__.load({
           ...(rows ? rows.map(row => option(row.id, rowName(row))) : [option('', local)]),
           rows && option('local', local),
           el('div', { className: 'cm-scope-info', role: 'status' }, info)))
+      return el('div', { className: 'cm-overview-tools' },
+        el(OverviewSponsor, { label, trigger, saved: state.config.chesoDismissed, api }), picker)
     }
 
-    function ProjectCards({ project, t, formatTokens, resolveLocale, state, helpers: { Card, fixedAmount } }) {
+    function ProjectCards({ project, t, formatTokens, resolveLocale, state, helpers: { Card, summaryAmount } }) {
       const en = uiMode(resolveLocale(state.config))
       const row = project.rows.find(item => item.id === project.selected) || project.rows[0]
       const display = period => {
@@ -1322,9 +1484,8 @@ window.__ModuleLoader__.load({
         return currencies.map(code => {
           const amount = period[code]
           const symbol = code === 'CNY' ? '¥' : '$'
-          const shown = fixedAmount(amount, state.config.decimals ?? 2)
-          return symbol + (amount > 0 && +shown === 0 ? amount < 1e-10 ? '<0.0000000001' : fixedAmount(amount, 10) : shown)
-        }).join(' · ') || '0'
+          return summaryAmount(amount, { symbol })
+        }).join(' · ') || '0.00'
       }
       return [['today', 'cardToday'], ['month', 'cardMonth'], ['total', 'cardTotal']].map(([key, label]) => {
         if (key === 'today' && state.config.hideTodayCost === true) return null
@@ -1364,13 +1525,45 @@ window.__ModuleLoader__.load({
           table(source.history.map(day => row(day.date, day))))))
     }
 
-    function BillingCheck({ state, onPrices, locale, resolveLocale }) {
+    function BalancePricingNotice({ state, api, rpc, text, active }) {
+      const [busy, setBusy] = useState(false), [error, setError] = useState('')
+      const [done, setDone] = useState('')
+      const currency = state.balancePricing
+      async function respond(sync) {
+        if (busy) return
+        setBusy(true)
+        setError('')
+        try {
+          const result = await rpc('resolveBalancePricing', { currency, preference: state.config.pricingCurrency, pricesRev: state.pricesRev, sync })
+          if (result.ok) setDone(sync ? result.message : text('已保留当前价表。', 'Current rates kept.'))
+          else setError(result.message)
+          await api.reload()
+        } catch (failure) {
+          setError(String(failure.message ?? failure))
+        } finally { setBusy(false) }
+      }
+      if (done) return el('p', { role: 'status' }, done)
+      return el('div', { 'data-balance-pricing': currency, className: 'cm-msg', role: 'status',
+        style: { marginTop: '8px', color: 'var(--dsw-alias-label-primary)', borderInlineStart: '3px solid var(--dsw-alias-state-business-primary)', overflowWrap: 'anywhere' } },
+        el('strong', null, text('DeepSeek 余额币种为 ', 'DeepSeek balance currency is ') + currency + text('，当前价表为 ', '. Active rates use ') + active),
+        el('p', null, text('同步会替换 DeepSeek 主表中的同名模型和默认单价，包括手动编辑的单价。只影响后续调用，保留历史费用和显示币种。', 'Sync replaces matching DeepSeek rates and the default rate, including manual edits. It affects future calls only and keeps historical costs and your display currency.')),
+        el('div', { className: 'cm-buttons' },
+          el('button', { type: 'button', className: 'cm-btn primary small', disabled: busy, onClick: () => respond(true) },
+            busy ? text('处理中…', 'Working…') : text('确认切换并同步 ', 'Switch and sync ') + currency),
+          el('button', { type: 'button', className: 'cm-btn small', disabled: busy, onClick: () => respond(false) },
+            text('保留当前价表，不再提示', 'Keep current rates and dismiss'))),
+        error ? el('p', { role: 'alert', className: 'cm-err' }, error) : null)
+    }
+
+    function BillingCheck({ state, api, rpc, onPrices, locale, resolveLocale }) {
       const config = state.config, en = uiMode(locale ?? resolveLocale?.(config) ?? (config.locale === 'auto' ? config.activeLocale : config.locale))
       const text = (zh, english) => uiText(en, zh, english)
       const currency = config.prices?.currency === 'CNY' ? 'CNY' : 'USD'
       const mismatch = config.currency === 'CNY' && currency === 'USD'
-      return el('details', { className: 'cm-note', 'data-billing-check': true, open: mismatch || undefined },
+      const proposal = ['CNY', 'USD'].includes(state.balancePricing) && state.balancePricing !== currency && !!state.pricesRev
+      return el('details', { className: 'cm-note', 'data-billing-check': true, open: proposal || mismatch || undefined },
         el('summary', null, text('计费核对', 'Check billing')),
+        proposal ? el(BalancePricingNotice, { key: state.balancePricing, state, api, rpc, text, active: currency }) : null,
         el('p', null, text('当前 DeepSeek 价表：', 'Active DeepSeek price table: ') + currency + text('；显示币种：', '; display currency: ') + config.currency),
         mismatch ? el('p', { 'data-billing-currency-mismatch': true }, text('当前金额由美元单价换算，美元价 × 汇率不等于官网人民币报价。按人民币账单核对时，请选择人民币官方价并同步；只切换显示币种不会更换价表。', 'Amounts currently convert USD rates. USD rates × exchange rate differ from official CNY prices. To compare with a CNY bill, select CNY official prices and sync them; changing the display currency does not change the price table.')) : null,
         config.pricingCurrency !== currency ? el('p', null, text('所选同步币种尚未生效，当前仍使用 ', 'The selected sync currency is not active yet; billing still uses ') + currency) : null,
@@ -1386,6 +1579,7 @@ window.__ModuleLoader__.load({
       const rpc = async (method, ...args) => {
         if (method === 'repriceHistory' || method === 'repriceModelHistory') boolSchema.parse(args[0])
         if (method === 'repriceModelHistory') modelSchema.parse(args[1])
+        if (method === 'resolveBalancePricing') balancePricingSchema.parse(args[0])
         const result = await service[method](...args)
         if (result?.ok !== true) throw new Error(result?.error?.message ?? 'Pricing request failed')
         return (method === 'getPriceCatalog' ? catalogSchema : method === 'getRepricingHistory' ? historySchema : resultSchema).parse(result.value)
@@ -1399,7 +1593,7 @@ window.__ModuleLoader__.load({
       ctx.effect(() => () => style.remove(), 'cost-meter: pricing settings styles')
       return props => props.mode === 'project-scope' ? el(ProjectScope, props)
         : props.mode === 'project-cards' ? el(ProjectCards, props)
-          : props.mode === 'external' ? el(ExternalUsagePanel, props) : props.mode === 'check' ? el(BillingCheck, props) : props.mode === 'peak-settings' ? el(PeakPanel, props) : props.mode === 'schedule' ? el(ProviderScheduleSettings, props) : props.mode === 'billing' ? el(ProviderBillingSettings, props) : props.mode === 'matching' ? el(Matching, props) : el(props.mode === 'catalog' ? Catalog : props.mode === 'restore' ? RestorePrices : History, { ...props, rpc })
+          : props.mode === 'external' ? el(ExternalUsagePanel, props) : props.mode === 'check' ? el(BillingCheck, { ...props, rpc }) : props.mode === 'peak-settings' ? el(PeakPanel, props) : props.mode === 'schedule' ? el(ProviderScheduleSettings, props) : props.mode === 'billing' ? el(ProviderBillingSettings, props) : props.mode === 'matching' ? el(Matching, props) : el(props.mode === 'catalog' ? Catalog : props.mode === 'restore' ? RestorePrices : History, { ...props, rpc })
     }
     return { mount, CONTRIBUTION }
   },

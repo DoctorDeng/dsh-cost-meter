@@ -201,9 +201,9 @@ const model = e.mount(e.ui.SidebarModelCosts, { state, wide: true })
 assert.equal(withClass(model.tree, 'cm-collapse-h')[0].props['aria-expanded'], 'false')
 assert.equal(withClass(model.tree, 'cm-bbox-head').length, 0)
 withClass(model.tree, 'cm-collapse-h')[0].props.onClick(); await e.flush()
-assert.match(textOf(model.tree), /Today \$10 · 4 models/)
-assert.deepEqual(withClass(model.tree, 'cm-bbox-head').flatMap(head => withClass(head, 'cm-bal-amt')).map(n => textOf(n)), ['$6', '$3', '$1'])
-assert.equal(textOf(withClass(withClass(model.tree, 'cm-collapse-h')[0], 'cm-bal-amt')[0]), '$10 · 4 models', 'collapsed summary separates its right-aligned amount from the label')
+assert.match(textOf(model.tree), /Today \$10\.00 · 4 models/)
+assert.deepEqual(withClass(model.tree, 'cm-bbox-head').flatMap(head => withClass(head, 'cm-bal-amt')).map(n => textOf(n)), ['$6.00', '$3.00', '$1.00'])
+assert.equal(textOf(withClass(withClass(model.tree, 'cm-collapse-h')[0], 'cm-bal-amt')[0]), '$10.00 · 4 models', 'collapsed summary separates its right-aligned amount from the label')
 assert.deepEqual(withClass(model.tree, 'cm-bbox-bar').map(n => n.props.title), ['60.0%', '30.0%', '10.0%'])
 assert.match(textOf(model.tree), /Other/)
 assert.equal(e.storage.get(e.ui.MODEL_OPEN_KEY), '1')
@@ -243,13 +243,9 @@ for (const position of ['first', 'afterBalance', 'last']) {
       sidebarModels: { ...state.config.sidebarModels, position } } } }) })
   assert.equal(nodes(footer.tree).filter(n => n.type === e.ui.SidebarModelCosts).length, 1)
   const order = footer.tree.children.filter(n => n && typeof n === 'object').map(n => n.type.name)
-  // fork:标准宽栏下今日费用/官方余额/峰谷条已合并为一张卡(TodayBalanceCard),上游此处的
-  // BalanceRowContent 只在余额框/余额行分支出现,不会进标准宽栏;排序语义(模型卡与余额卡、
-  // 预算卡的相对次序)与上游一致。
-  const balanceCard = 'TodayBalanceCard'
-  assert.deepEqual(order, position === 'first' ? ['SidebarModelCosts', balanceCard, 'BudgetBoxContent']
-    : position === 'afterBalance' ? [balanceCard, 'SidebarModelCosts', 'BudgetBoxContent']
-    : [balanceCard, 'BudgetBoxContent', 'SidebarModelCosts'])
+  assert.deepEqual(order, position === 'first' ? ['SidebarModelCosts', 'BalanceRowContent', 'BudgetBoxContent']
+    : position === 'afterBalance' ? ['BalanceRowContent', 'SidebarModelCosts', 'BudgetBoxContent']
+    : ['BalanceRowContent', 'BudgetBoxContent', 'SidebarModelCosts'])
 }
 
 // 首次打开费用设置只提示一次，不写插件配置。没打开额度就关闭也不再提示。
@@ -322,10 +318,14 @@ let writes = 0
 const quotaState = { ...state, config: draft }
 const quotaProps = () => ({ state: quotaState, draft, setDraft: v => { draft = v; writes++ }, api: {}, t })
 const quota = e.mount(e.ui.QuotasSection, quotaProps())
-const cards = () => withClass(quota.tree, 'cm-quota-list')[0].children.flat()
+const listItems = () => withClass(quota.tree, 'cm-quota-list')[0].children.flat()
+assert.equal(listItems()[0].props.key, 'finder', '紧凑查找栏位于赞助卡上方')
+assert.equal(listItems()[1].props.key, 'plan-modelgo')
+const cards = () => listItems().filter(node => node.props.key !== 'finder')
 const keys = () => cards().map(n => n.props.key)
 const otherPlanKeys = e.ui.CODING_PLAN_ROWS.filter(r => r.id !== 'modelgo').map(r => 'plan-' + r.id)
 assert.deepEqual(keys(), ['plan-modelgo', 'gw-gw-0', 'gw-gw-1', 'go', ...otherPlanKeys, 'cb-0', 'cb-1'])
+assert.equal(keys().filter(key => key.startsWith('plan-')).at(-1), 'plan-modelgo-cn')
 const sponsor = e.mount(e.ui.PlanQuotaCard, cards()[0].props)
 assert.match(textOf(sponsor.tree.props.heading), /ModelGo.*Sponsored/)
 const offerNode = sponsor.tree.props.statusNode.children[0]
@@ -338,6 +338,33 @@ assert.match(offerLink.props.rel, /sponsored noopener noreferrer/)
 assert.equal(sponsor.tree.props.enabled, false)
 assert.equal(e.requests.length, 0)
 assert.equal(writes, 0, '显示和排序不写配置')
+{
+  let configuredDraft = draft
+  const configured = e.mount(e.ui.PlanQuotaCard, { ...cards()[0].props,
+    state: { ...quotaState, codingPlans: { modelgo: { keyConfigured: true } } },
+    setDraft: next => { configuredDraft = next } })
+  const changeQuery = async checked => {
+    const card = e.mount(e.ui.QuotaCard, configured.tree.props)
+    nodes(card.tree).find(n => n.props?.role === 'switch').props.onChange({ target: { checked } })
+    configured.render({ ...configured.props, draft: configuredDraft })
+    await e.flush()
+    assert.equal(configured.tree.props.enabled, checked)
+    card.dispose()
+  }
+  await changeQuery(true)
+  assert.equal(configured.tree.props.open, true, '已有凭据的 ModelGo 启用后也展开')
+  await changeQuery(false)
+  assert.equal(configured.tree.props.open, false)
+  configured.tree.props.onToggleOpen()
+  await e.flush()
+  await changeQuery(true)
+  assert.equal(configured.tree.props.open, true, '已手动展开时，开启查询不会反向收起')
+  configured.tree.props.onToggleOpen()
+  await e.flush()
+  await changeQuery(false)
+  assert.equal(configured.tree.props.open, false, '已手动收起时，关闭查询不会反向展开')
+  configured.dispose()
+}
 {
   const changes = []
   const connection = sponsor.tree.props.configNode.children[0]
@@ -354,7 +381,7 @@ assert.equal(writes, 0, '显示和排序不写配置')
   assert.deepEqual(changes, [['tenantId', 'tnt_team']])
   editor.dispose()
 }
-const hiddenKeys = ['plan-modelgo', 'gw-gw-0', 'go', 'plan-ollama-cloud', 'cb-1']
+const hiddenKeys = ['plan-modelgo', 'plan-modelgo-cn', 'gw-gw-0', 'go', 'plan-ollama-cloud', 'cb-1']
 const visibleConfig = draft
 for (const key of hiddenKeys) {
   cards().find(node => node.props.key === key).props.onHide()
@@ -368,6 +395,8 @@ quota.render(quotaProps())
 const hiddenGroup = () => nodes(quota.tree).find(n => n.type === 'details' && n.props.className === 'cm-quota-hidden')
 assert.ok(hiddenGroup() && !hiddenGroup().props.open, 'hidden quotas start collapsed after reopening settings')
 assert.equal(nodes(hiddenGroup()).filter(n => n.type === 'button').length, hiddenKeys.length)
+assert.match(textOf(hiddenGroup()), /ModelGo Global/)
+assert.match(textOf(hiddenGroup()), /ModelGo China/)
 for (const key of hiddenKeys) {
   const row = nodes(hiddenGroup()).find(n => n.props.key === key)
   nodes(row).find(n => n.type === 'button').props.onClick()
@@ -382,6 +411,13 @@ for (const [row, before] of [[restored.goQuota, visibleConfig.goQuota], [restore
   assert.ok(!row.settingsHidden); assert.equal(row.enabled, before.enabled); assert.equal(row.display, before.display)
 }
 const gateway = e.mount(e.ui.PlanQuotaCard, cards().find(n => n.props.key === 'gw-gw-1').props)
+assert.equal(gateway.tree.props.statusNode, null, '未启用、无快照的网关不重复提示关闭状态')
+{
+  const live = { id: 'gw-1', status: 'off', accounts: [], unsupportedProviders: [], message: 'Check connection' }
+  const disabled = e.mount(e.ui.PlanQuotaCard, { ...gateway.props, state: { ...quotaState, gatewayQuotas: [live] } })
+  assert.match(textOf(disabled.tree.props.statusNode), /Check connection/, '关闭网关后仍显示具体原因')
+  disabled.dispose()
+}
 gateway.tree.props.onToggleOpen(); await e.flush()
 assert.equal(gateway.tree.props.open, true)
 const beforeExpand = writes

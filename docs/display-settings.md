@@ -1,5 +1,11 @@
 # 显示设置预览
 
+## 金额与额度 / Amounts and quotas
+
+费用汇总、余额、预算、数值型积分和额度百分比默认保留两位小数。汇总金额大于零但四舍五入后为零时，显示为「<¥0.01」等。会话金额、余额和套餐余额仍可单独设置精度。第三方套餐、网关和自定义余额也采用以上规则。请求次数显示整数，服务商提供的状态说明保留原样。明细和单价可显示更多小数。
+
+Cost summaries, balances, budgets, numeric credits and quota percentages default to two decimal places. A positive total that rounds to zero appears as `<¥0.01` in CNY. Session amounts, wallet balances and plan balances retain their precision options. The same defaults apply to third-party plans, gateways and custom balances. Request counts stay whole and provider status messages are preserved. Details and unit prices can use more digits.
+
 ## 界面语言 / Interface language
 
 打开「设置 → 费用 → 显示」，展开「通用设置 · 外观、金额与语言」，在「界面语言」中选择「跟随 DSH(自动)」或手动选择语言。例如，选择「Русский」可单独切换费用插件的界面，无需修改 DSH 的语言设置。
@@ -14,17 +20,39 @@ Open **Settings → Cost → Display** and expand **General · appearance, curre
 
 The new language packs ship with the plugin and load locally on demand. The interface falls back to English if a translation is missing or a pack fails to load. Some host service messages, third-party text and exports remain in Chinese or English. Native speakers have yet to review some of the other new translations.
 
+## 套餐余额 / Plan balances
+
+侧栏中只有一笔余额的套餐会把供应商名称和金额放在同一行。重新启用 ModelGo CN 或 ModelGo 的余额显示时，首次请求完成前显示「刷新中」。两站独立查询，切换预览不会切换账户。
+
+要去掉侧栏费用卡片四周和行间的细线，请在「设置 → 费用 → 显示 → 侧栏 → 侧栏全局设置」打开「隐藏侧栏卡片边框和分隔线」。默认关闭，进度条和键盘焦点提示不受影响。
+
+在「设置 → 费用 → 显示 → 侧栏」的「调整组件」中选择「套餐进度条」，或点击预览里的 ModelGo 卡片。套餐余额默认保留两位小数。选择「自动」时，简体和繁体中文界面显示人民币，其他语言保留原币种。例如汇率为 7.2 时，USD 1.441375044575 显示为 ¥10.38。选择「原币种」可显示 USD 1.44。
+
+套餐与网关共用这两项设置，在输入区的「套餐进度条」中也能调整。币种可跟随钱包余额、通用显示币种或指定目录中的币种。小数位可选 0 至 10 位或跟随通用货币设置。缺少汇率时保留原币种，积分、用量比例和账本金额不变。
+
+In **Settings → Cost → Display → Sidebar**, choose **Plan bars** under **Customize** or click the ModelGo preview. Plan balances default to two decimal places. **Automatic** shows CNY in Simplified and Traditional Chinese and the original currency in other languages. At a rate of 7.2, USD 1.441375044575 appears as ¥10.38 in Chinese. Choose **Native currency** to see USD 1.44.
+
+Plans and gateways share these settings, also available under **Composer → Plan strip**. Choose a currency, follow the wallet or general currency setting, and select 0–10 decimal places or follow the general precision. Missing rates keep the original currency. Credits, percentages and ledger amounts stay unchanged.
+
+Plans with a single balance show the provider and amount on one line. When you re-enable ModelGo CN or ModelGo, the sidebar shows a refresh in progress until the first request completes. Each site has its own balance. Changing the preview leaves your account selection intact.
+
+To remove the outer borders and the lines between sidebar cards, turn on **Hide sidebar card borders and dividers** under **Settings → Cost → Display → Sidebar → Sidebar-wide settings**. This option is off by default. Progress bars and keyboard focus indicators stay visible.
+
 ## 图标 / Icons
 
 在“费用 → 显示 → 侧栏 → 侧栏布局”主动选择“图标”。原有布局、简洁模式和查询偏好不会自动迁移。图标行沿用上游费用区块，在设置入口上方占用原有区域；不定位或重排设置按钮及其他插件。
 
 每个已启用的余额、预算、Coding Plan、Go、Codex、网关、模型或本地节省组件保留一个图标入口。官方余额使用 DeepSeek Logo，Codex 使用 OpenAI 品牌标识，Go 使用 OpenCode Logo；有 Claude 用量时今日入口使用 Claude Logo。13 个常见套餐来源使用对应的单色品牌 Logo：Claude、Z.ai/GLM、MiniMax、Kimi、OpenRouter、SiliconFlow、CommandCode、Cline、火山引擎、Qwen、小米 MiMo、百度智能云、WorkBuddy。未确认素材的 OpenDesign、SCNet、Factory 保留简写；自定义余额保留中性图形，网关保留来源名称标识，不按用户标签冒认品牌。全部 16 个套餐来源仍保留入口和完整名称提示。Logo 随可选分块内嵌，继承主题前景色，无外部图片请求；素材来源、固定版本和 MIT 许可见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。点击图标展开原有组件，继续使用完整的账户列表、充值链接、刷新、错误与重试操作；再次点击、“收起”或 Escape 关闭。今日用量复用原币种、精度和费用/Token/双项设置；有 Claude 用量时，今日图标的圆环表示 Claude 在今日费用中的占比。图标模式中，今日用量图标与数字作为金额组固定在行末，金额后不再排列其他图标；其他图标之间保持已保存的相对顺序，其他布局的排序不变。数字仍紧跟自身图标，不靠额外留白吸附侧栏最右；图标较多可横向滚动。开启“今日消费与余额同行”时，点击今日或配对余额图标会在明细中同时展开原有两个组件，继续使用上游同行布局。
 
+额度圆环表示**剩余**比例，与明细条形方向无关。Codex、Go、各 Coding Plan 和网关依次优先显示周、月、日、其他有效窗口；悬停提示的第一项对应圆环，随后列出其余窗口。多账号不相加：套餐优先使用主账号，无有效比例时取首个可用的展示账号；网关跟随卡片默认选中的账号。预算、有明确上限的余额和积分也显示剩余比例。隐藏余额、仅有金额、无限额或没有有效读数时不推测百分比。与峰谷合并的官方余额图标仍显示时间。
+
 峰谷圆环不是整个计价阶段的归一化进度：它是固定的 8 小时感知窗口。距下一次切换超过 8 小时时保持满环，提示“距切换超过 8 小时”，不显示动态倒计时；剩余不超过 8 小时才按“剩余时间 / 8 小时”缩短。实际阶段和切换点复用渠道、周末、节假日和自定义时段规则，不修改计价。展开的原有峰谷组件保留其完整信息与原样式设置。
 
 窄栏、1023px 及以下视口、粗指针触屏和强制 `data-dsh-pocket-layout="mobile"` 暂使用原有卡片；可随时切回其他布局。可选图标分块加载中或失败时也保留原有组件，失败可重试。样式随组件卸载移除，未新增账户请求或轮询器。
 
 Choose **Cost → Display → Sidebar → Sidebar layout → Icons** explicitly. Existing layout preferences are not migrated. The existing full-width cost footer owns placement; this mode adds no host/sidebar class selectors. Every enabled sidebar component keeps an icon entry; click it to disclose its original component and actions, including all account rows, links, refresh, errors and retries. Collapse, the same icon or Escape closes details. Currency, decimal places and cost/token choices remain effective. In Icons, the Today icon/value group is always last, so no icons follow the amount; all other icons retain their saved relative order, and other layouts keep their original ordering. Values sit immediately after their own icon, without blank space pinning them to the sidebar edge. When Today and balance on one line is enabled, opening either paired icon discloses both original cards in the upstream same-line container. The optional Claude share ring uses the existing cost conversion helper. Common providers use bundled monochrome brand logos (13 plan sources plus DeepSeek/OpenAI/OpenCode); OpenAI identifies the Codex provider. OpenDesign, SCNet and Factory retain initials; custom balances/gateways keep neutral/name fallbacks rather than inferring a brand from user labels. Geometry follows the theme foreground color and adds no remote image requests; source/version/MIT attribution is in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+Quota rings show the **remaining** share regardless of bar direction. Codex, Go, Coding Plans and gateways prefer weekly, then monthly, daily and other available windows. The first reading in the tooltip matches the ring, followed by the other windows. Accounts are never summed: plans prefer the primary account, then the first displayed account with a valid reading; gateways follow the card’s default account selection. Budgets, capped balances and credits also show their remaining share. Hidden balances, amounts without limits, unlimited windows and missing readings do not imply a percentage. The merged official balance and peak icon still shows time.
 
 The peak ring uses a fixed eight-hour countdown horizon, not whole-period progress. Above eight hours it stays full with a threshold message; inside the window it shrinks as remaining time divided by eight hours. Provider calendars and switching times remain upstream-owned. The expanded original peak component keeps its saved presentation and full information.
 
@@ -37,9 +65,9 @@ Collapsed rails, viewports up to 1023px, coarse pointers and forced Pocket mobil
 
 **Display currency:** the **Currency** field in **Cost → Display → General** (also in **Sidebar → Customize → General**) lists 26 reference currencies. Selecting one updates the symbol and that currency's daily rate; the decimal places stay as configured. With auto-update off the manual rate applies, and switching currency falls back to the catalog rate. A custom currency saved by an older version stays listed. CNY and EUR keep the amount recorded per call, other currencies follow the latest daily rate — see [daily rates and historical amounts](exchange-rates.md).
 
-在“侧栏 → 调整组件 → 官方余额 → 余额显示币种”可单独选择余额金额的展示币种:原币种(默认)、跟随显示币种或币种目录中的任一代码。换算使用当前每日参考汇率;金额使用币种目录中的符号显示。进度比例与预算上限仍按余额记账币种计算，金额随所选币种换算展示。详见[自定义余额来源](custom-balance-sources.md)。
+在「侧栏 → 调整组件」中选择「官方余额」或自定义余额，两者共用币种和小数位。默认保留两位小数，中文界面自动换算为人民币。旧版已保存的币种选择会保留，可将「余额显示币种」改为「自动」。进度比例和预算上限仍按记账币种计算。详见[自定义余额来源](custom-balance-sources.md)。
 
-**Balance currency:** under **Sidebar → Customize → Official balance → Balance currency** the balance amount can be shown in its native currency (default), the display currency, or any catalog code. Conversion uses the current daily reference rate, and amounts use the symbol from the currency catalog. Progress percentages and budget limits stay in the balance's own currency. See [custom balance sources](custom-balance-sources.en.md).
+Under **Sidebar → Customize**, official and custom balances share a currency and precision. The default is two decimal places with automatic CNY conversion in Chinese. Previously saved wallet currency choices are retained. Select **Automatic** to follow the interface language. Progress percentages and budget limits use the source currency. See [custom balance sources](custom-balance-sources.en.md).
 
 在“费用 → 显示 → 侧栏”打开“隐藏进度条，仅显示紧凑文本”，可去掉峰谷时段、套餐额度、余额、预算和模型占比的图形条。额度保留窗口名与百分比，峰谷保留当前时段、倒计时和切换时间；悬停详情、点击刷新与超额警告仍可使用。偏好会保存，重启后保留。此选项只影响侧栏和侧栏预览，不改变用量查询、账本、计价、输入区额度条或原有布局/条形方向；关闭后恢复原样式。在峰谷组件里仍可选择只显示倒计时或切换时间。
 
@@ -99,13 +127,17 @@ Codex 额度的真实数据来自已启用并登录的 `dsh-codex-subscription`�
 
 “费用 → 显示”提供“跟随皮肤透明度”，默认关闭。开启后，费用页共用设置窗口的背景，统计正文不再另铺实心底色；费用明细、引导、提醒与下拉浮层使用皮肤层色，保留至少 90% 不透明度。关闭后立即恢复不透明遮挡效果。该开关只修改插件自己的界面，保存后重启仍生效。
 
-“今日用量”右侧提供“费用”和“Token 用量”两个开关，至少保留一项；两项开启时金额与 Token 右对齐并列，空间不足时换行。选中“今日用量”后，两个子项各有虚线，点击对应虚线会定位到该项开关。
+选中“今日用量”后，右侧可分别开关 API 费用、Plan 等值、Token 用量和单价。点击预览中某一项的虚线会定位到对应开关。至少保留一项，关闭“显示此组件”可隐藏整行。新安装默认显示两种金额和总 Token，单价可按需开启。升级会保留原来的费用或 Token 显示偏好。
+
+默认第一行显示今日 Token 总量和 API 费用，包含搜索、抓取等按次费用。当日使用套餐时，第二行左侧显示“Plan 等值”，右侧的参考金额与上方费用对齐。等值保留两位小数，正数舍入到零时显示“<¥0.01”。关闭“Plan 等值”后这一行收起，Token 仍是全天总用量。综合单价按 API 费用和 Plan 等值之和除以总 Token 换算。计费和存储精度不变。
+
+“Token 单位”默认用 K、M、B 分别表示千、百万、十亿，最多保留一位小数。也可切换为中文万、亿。悬停 Token 数字可查看完整数值。
 
 拖动排序仅在显示设置的侧栏预览中提供，主界面侧栏按保存顺序正常展示，不显示拖动手柄。预览中可拖动组件，拖到目标卡片的上半部或下半部决定放在前面或后面。手柄聚焦后也可用上下方向键移动。顺序保存到 `sidebarOrder`，重启、切换样式和暂时隐藏组件后保留；不同 Coding Plan 与网关卡片分别排序。Go 与预算使用独立卡片。原模型花费位置选项用于旧配置；手动使用该选项会清除拖动顺序并恢复原位置规则。
 
-“合并卡片”将今日 Token 与费用、余额和峰谷进度放入同一外框。选择时默认开启今日双项显示，之后仍可分别关闭。Codex 组件提供额度查询总开关；显式开启其显示时会启用查询。billion-context 的统计偏差说明放在“费用 → 概览”，使用普通灰色文字，不再自动弹窗或提供弹窗开关。
+“合并卡片”将今日 Token 与费用、余额和峰谷进度放入同一外框。选择布局时保留已自定义的今日用量选项。Codex 组件提供额度查询总开关，显式开启其显示时会启用查询。billion-context 的统计偏差说明放在“费用 → 概览”，使用普通灰色文字，不再自动弹窗或提供弹窗开关。
 
-“费用 → 显示 → 侧栏”中的“今日消费与余额同行”是独立开关，可与现有布局组合使用。开启时默认只显示今日费用，Token 可在今日组件中单独开启；两项保留悬停详情，余额进度条照常显示，隐藏官方余额时使用第一条可见的自定义余额。排序在设置预览中调整，关闭开关恢复各组件独立排列。
+“费用 → 显示 → 侧栏”中的“今日消费与余额同行”是独立开关，可与现有布局组合使用。未自定义时开启同行默认只显示金额。已有自定义选项时保留选择，空间不足自动换行。余额进度条照常显示，隐藏官方余额时使用第一条可见的自定义余额。排序在设置预览中调整，关闭开关恢复各组件独立排列。
 
 ## 点击名称隐藏余额
 

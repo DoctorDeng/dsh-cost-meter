@@ -14,6 +14,36 @@ Choose Automatic, Plan or API at channel or model level; model overrides take pr
 
 See [statistics and call scope](billing-statistics.md#english), [Search / Fetch charges](web-request-fees.md#english) and [Billion Context billing](billion-context-billing.md).
 
+### Today's blended rate and credit conversion
+
+The daily summary at the top of **Conversation** and unfiltered **Today** in **Billing** covers the host’s local day. The daily summary and conversation charts choose their cost bases independently. Plan-only usage shows the Plan equivalent, metered usage shows API cost, and mixed usage defaults to the category with more tokens. Ties use the higher amount, then API.
+
+The daily summary, sidebar and overview use the cost and tokens from the same category. The rate divides the selected amount by its token count and multiplies by one million. Count input, cache reads, cache writes and output once. Reasoning is already included in output. API costs include per-request fees such as search and fetch. Plan equivalents use model prices and exclude subscription fees.
+
+The sidebar shows API spending and total tokens by default. On days with Plan usage, it also shows the Plan equivalent to two decimal places. On Plan-only days, this is the only amount. Under **Display → Sidebar → Today’s usage**, select which amounts to display, toggle token usage and the rate, and choose the token units.
+
+On mixed days, choose API, Plan or both in the daily summary above the conversation. The conversation's cost filter remembers manual choices. Select **Auto** to restore automatic selection. **Include plan totals** shows combined amounts in the overview. Changing the daily summary does not change budgets or ledger data.
+
+Where the ledger has separate amounts but only a combined token count, the summary uses the larger amount and shows a dash for the separate token count and rate. Select the combined view for total usage. The rate requires tokens, a positive amount and complete pricing in the selected category. A missing price traced to one category affects only that category and the combined rate. The ledger may not identify unpriced calls mixed into the same model. After a failed refresh, the original date remains visible and credit conversion is suspended.
+
+The daily summary offers credit conversion only for an identifiable credit plan used today and included in the selected cost basis. API usage, subscriptions without credits, unrelated accounts and past usage alone do not trigger it. When available, the value per credit appears directly in the summary. Select it to estimate amounts and tokens, change the reference or enter values manually. A known credit count needs no further input.
+
+![Daily summary with a five-hour credit rate](screenshots/billing-unit-en.png)
+
+- Z.ai Lite and OpenDesign can pair reported credit usage with local usage for the same five-hour or weekly window on a single account. The label identifies the period used for the rate. A window’s credit count is never reported as today’s total. Activity on other devices, hourly boundaries and the refresh interval can affect estimates.
+- When every model has a credit rate, Qwen Individual, configured Qwen credit plans and SCNet credit plans support local estimates. The daily summary marks local estimates with **Est.** Hover over a rate for its source and credit count.
+- For a credit count that only covers the account, select it and supply the Plan equivalent for the same period. The token count is optional. Percentages, balances, request counts, stale readings and zero usage do not trigger credit conversion.
+
+For example, 320 credits corresponding to $12.80 and 4 million tokens imply that 1,000 credits are worth about $40 and 12.5 million tokens at the same usage mix. You can reverse the calculation. Without a reference token count the monetary estimate is still available. Reopen the dialog to update the reference. Calculations never redeem credits or change the ledger.
+
+### Installing during a turn
+
+Turn cost estimates the entire turn from logged calls, including those recorded before installation. New installations and the first upgrade enable **Include subagents in session cost**. You can turn it off afterward, and the setting persists across restarts. Background tasks always appear separately.
+
+Today uses the host’s local calendar day. If live charges already exist for the same session during the first import, the plugin checks the models, call counts, token categories and amounts against the log. It backs up the ledger before adding verified earlier usage. An upgrade also checks existing sessions from the first automatic import day once.
+
+For example, a ¥0.20 call before installation and a ¥0.50 call afterward contribute ¥0.70 to Today when both are verified and started on the same day. A request started before midnight belongs to the previous day. Turn cost can still exceed Today if the turn crosses midnight or if missing logs, ambiguous retries or inconsistent totals prevent verification. After restoring logs, run **Import pre-install history** again.
+
 ## Rates, multipliers and pricing windows
 
 Rates are configured per million tokens in their stated currency. Base, peak and off-peak fields have individual multipliers; the effective rate is rate × multiplier. A uniform multiplier applies to all fields in the same tier.
@@ -24,7 +54,9 @@ See [custom rates](custom-model-prices.md), [channel schedules](provider-peak-sc
 
 ## Currency, synchronization and history
 
-The ledger stores USD costs and the CNY/EUR amounts recorded at call time. Historical statistics use those saved amounts; updating today’s exchange rate does not reprice past calls. See [daily exchange rates and historical amounts](exchange-rates.md). DeepSeek maintains separate official USD and CNY rates. For a CNY account, select CNY under Cost → Prices before synchronizing. See [currency and settlement](billing-currency.md#english).
+The sidebar, overview, statistics and billing pages show cost summaries to two decimal places after conversion. A positive total that rounds to zero appears as `<¥0.01` in CNY. Line items, unit rates and exports retain their precision. Totals use the original amounts, so they can differ slightly from the sum of displayed values.
+
+The ledger stores USD costs and the CNY/EUR amounts recorded at call time. Updating today’s exchange rate preserves historical amounts. See [daily exchange rates and historical amounts](exchange-rates.md). A new installation uses the corresponding bundled DeepSeek table when a balance clearly identifies a USD or CNY wallet. The display currency stays unchanged. When the account and active rates differ, open **Cost → Overview → Check billing** to confirm a sync or keep the current rates. See [currency and settlement](billing-currency.md#english).
 
 DeepSeek prices are parsed from official pages; OpenRouter uses its public catalog. Parsing failures retain existing rates. Synchronization is rejected when a currency change would use an incomplete official table. Custom models and channel rules follow the [synchronization rules](official-price-sync-safety.md#english).
 

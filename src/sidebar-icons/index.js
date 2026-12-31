@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
     }
 
     function balanceIconAmount(rows, config, hidden, formatBalanceMoney) {
-      if (rows.some(row => row?.status !== 'ok' || !Number.isFinite(row.totalBalance))) return null
+      if (rows.some(row => row?.status !== 'ok' || row.missingReading || row.unlimited || !Number.isFinite(row.totalBalance))) return null
       if (hidden) return '••••'
       const currency = rows[0].currency
       if (!currency || rows.some(row => row.currency !== currency)) return null
@@ -77,7 +77,7 @@ window.__ModuleLoader__.load({
 
     function mount(helpers) {
       const { makeT, resolveLocale, peakViewWithSource, usePeakClock, phaseLabelKeys, countdownText, codexQuotaSnapshot,
-        displayCostOf, formatMoneyUsd, formatBalanceMoney, balancePrivacy, isBalanceHidden, sidebarTodayValue, CODING_PLAN_ROWS } = helpers
+        displayCostOf, formatMoneyUsd, formatBalanceMoney, balancePrivacy, isBalanceHidden, todayDisplay, CODING_PLAN_ROWS } = helpers
       return function SidebarIcons({ state, nodes, preview = false }) {
         const config = state.config, locale = resolveLocale(config), t = makeT(locale)
         const text = (zh, en) => uiText(locale, zh, en)
@@ -91,8 +91,9 @@ window.__ModuleLoader__.load({
         const accounts = state.balanceAccounts ?? []
         const multi = accounts.length > 1
         const balances = multi ? accounts : [state.balance?.status === 'off' && accounts.length ? accounts[0] : state.balance]
-        const hiddenBalance = React.useSyncExternalStore(balancePrivacy.subscribe, () =>
-          config.balance?.quickHide === true && (multi ? accounts.some(row => isBalanceHidden('official-' + row.id)) : isBalanceHidden('official')))
+        React.useSyncExternalStore(balancePrivacy.subscribe, balancePrivacy.getSnapshot)
+        const hidden = key => config.balance?.quickHide === true && isBalanceHidden(key)
+        const hiddenBalance = multi ? accounts.some(row => hidden('official-' + row.id)) : hidden('official')
         const chosen = slots.find(slot => slot.key === open)
         const todayEntry = entries.find(entry => entry.kind === 'today')
         const balanceEntry = entries.find(entry => entry.kind === 'balance') ?? entries.find(entry => entry.kind === 'customBalance')
@@ -108,10 +109,30 @@ window.__ModuleLoader__.load({
         const calendar = calendarSource === 'deepseek' ? text('DeepSeek 峰谷时段', 'DeepSeek calendar') : text('渠道峰谷时段', 'Channel calendar')
         const phaseTitle = phase ? [calendar + ': ' + t(phaseLabelKeys(phase).chip), windowView?.countdown
           ? countdownText(phase, now, t) : text('距切换超过 8 小时', 'Switch in more than 8 hours')].join(' · ') : ''
-        const claude = claudeShare(state.today, config, displayCostOf)
+        const today = todayEntry && todayDisplay(state.today, config, t)
+        const claude = today?.cost ? claudeShare(state.today, config, displayCostOf, today.basis) : null
         const codex = preview && state.displayPreviewCodex ? state.displayPreviewCodex : codexQuotaSnapshot()
         const current = codex.status === 'ok' && (preview || (codex.source === (config.codexQuotaSource ?? 'auto') && now - codex.fetchedAt < 600000))
-        const weekly = current ? codex.windows?.weekly : null
+        const allowance = host => {
+          if (host.kind === 'budget') {
+            const { pct } = helpers.budgetUsage(state, config)
+            return pct === null ? null : remainingRing(100 - pct, t)
+          }
+          if (host.kind === 'balance' || host.kind === 'customBalance') {
+            let bar
+            if (host.kind === 'balance') {
+              const balance = balances[0]
+              if (multi || hiddenBalance || balance?.status !== 'ok' || balance.missingReading || balance.unlimited || !Number.isFinite(balance.totalBalance)) return null
+              bar = helpers.balanceBar({ ...state, balance: balances[0] }, config)
+            } else {
+              const row = helpers.customRows(state, config, host.node.props.only)[0]
+              if (row?.snapshot?.status !== 'ok' || row.snapshot.missingReading || row.snapshot.unlimited || hidden('custom-' + row.index) || !Number.isFinite(row.snapshot.remaining)) return null
+              bar = helpers.customBar(state, config, row.snapshot, row.entry)
+            }
+            return bar.hasCap ? remainingRing(bar.remainingPct, t) : null
+          }
+          return sidebarQuota(host, state, current ? codex : null, helpers, t)
+        }
         const codexEntry = current && !preview && entries.find(entry => entry.kind === 'codex')
         const tools = current && helpers.codexModule?.()
         const credits = current && tools?.creditInfo?.(codex, uiMode(locale), now, !preview && config)?.summary
@@ -127,11 +148,11 @@ window.__ModuleLoader__.load({
           const logo = kind === 'customBalance' ? customBalanceLogo(host.adapter) : sidebarIconLogo(kind === 'today' && claude ? 'claude' : kind, id)
           // The balance slot also carries the peak period: colour = current phase, arc = remaining time.
           const peakMember = slot.entries.some(entry => entry.kind === 'peak')
-          const percent = peakMember ? windowView?.percent : kind === 'codex' && Number.isFinite(weekly?.percent)
-            ? 100 - weekly.percent : kind === 'today' ? claude?.percent : null
+          const quota = peakMember ? null : allowance(host)
+          const percent = peakMember ? windowView?.percent : kind === 'today' ? claude?.percent : quota?.percent
           const balanceAmount = kind === 'balance' ? balanceIconAmount(balances, config, hiddenBalance, formatBalanceMoney) : null
-          const detail = peakMember && phase ? [title, phaseTitle].join(' · ') : kind === 'codex' && Number.isFinite(percent)
-            ? title + ' · ' + text('剩余 ', 'Remaining ') + Math.round(percent * 10) / 10 + '%'
+          const detail = peakMember && phase ? [title, phaseTitle].join(' · ') : quota
+            ? title + ' · ' + quota.detail
               : kind === 'today' && claude ? title + ' · Claude ' + formatMoneyUsd(claude.amount, config) + ' · ' + claude.percent.toFixed(1) + '%' : title
           const unavailable = sidebarIconUnavailable(kind, id, state, codex)
           const expanded = details.some(entry => entry.key === key)
@@ -141,7 +162,7 @@ window.__ModuleLoader__.load({
             'aria-label': label, title: label, 'aria-expanded': expanded, 'aria-controls': instance + '-detail',
             onClick: preview ? undefined : () => setOpen(expanded ? null : key) },
             el(Glyph, { kind: kind === 'today' && claude ? 'claude' : kind, logo, mark: iconMark(kind, id, title), percent: config.sidebarTextOnly ? null : percent, tone: peakMember ? tone : null }),
-            kind === 'today' ? el('span', { className: 'cm-icons-amount' }, sidebarTodayValue(state.today, config, t)) : null,
+            kind === 'today' ? el('span', { className: 'cm-icons-amount' }, today.value) : null,
             balanceAmount ? el('span', { className: 'cm-icons-amount' }, balanceAmount) : null)
         }
         return el(Fragment, null, !sheet?.managed && el('style', null, css),

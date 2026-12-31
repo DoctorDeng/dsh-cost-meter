@@ -8,7 +8,7 @@ import { sanitizeConfig, localDayKey } from '../lib/store.js'
 import { billingStatistics, statisticsQuery, ledgerStatisticsQuery } from '../lib/billing-statistics.js'
 import { getSessionBilling } from '../lib/turn-cost.js'
 import { cachedStatistics } from '../lib/statistics-cache.js'
-import { billingStatisticsSchema, sessionBillingSchema, TYPERT } from '../lib/typert.host.js'
+import { billingStatisticsSchema, sessionBillingSchema, statisticsQuerySchema, TYPERT } from '../lib/typert.host.js'
 import { NATIVE_SEARCH_USAGE_EVENT } from '../lib/native-search-events.js'
 
 const usage = (cost, apiCost = cost, calls = 1) => ({ input: 100, output: 20, cacheRead: 50, cacheWrite: 10, reasoning: 5, calls, cost, apiCost })
@@ -24,6 +24,17 @@ const ledger = { config, days: {
 const before = JSON.stringify(ledger)
 const query = { from: '2026-09-28', to: '2026-09-30', provider: '', model: '', sessionId: '', basis: 'api', offset: 0 }
 const stats = billingStatisticsSchema.parse(billingStatistics(ledger, query))
+const todayQuery = statisticsQuerySchema.parse({ ...query, from: query.to, includePreviousWeek: true, provider: 'test', model: 'm' })
+const today = billingStatisticsSchema.parse(billingStatistics(ledger, todayQuery))
+assert.deepEqual(today.previousDays.map(d => [d.date, d.apiCost]), [['2026-09-28', 10], ['2026-09-29', 0]])
+assert.deepEqual(today.days.map(d => d.date), [query.to])
+assert.equal(today.totals.apiCost, 4)
+assert.deepEqual(today.sessions, billingStatistics(ledger, { ...todayQuery, includePreviousWeek: false }).sessions)
+assert.equal(stats.previousDays, undefined)
+assert.equal(billingStatistics(ledger, { ...todayQuery, sessionId: 'child' }).previousDays, undefined)
+assert.equal(billingStatistics(ledger, { ...todayQuery, from: query.from }).previousDays, undefined)
+assert.equal(billingStatistics(ledger, { ...todayQuery, from: '2026-10-05', to: '2026-10-05' }).previousDays.length, 7)
+assert.throws(() => statisticsQuerySchema.parse({ ...todayQuery, includePreviousWeek: 'true' }))
 assert.equal(stats.totals.cost, 22)
 assert.equal(stats.totals.apiCost, 17)
 assert.equal(stats.sessions.length, 2, 'cross-day sessions appear once')
@@ -59,13 +70,33 @@ try {
   const ctx = { get: key => key === 'sessions' ? { get: () => ({ header: { createdAt: at }, snapshotEvents: () => records }) } : undefined }
   const detailLedger = { ...ledger, path: join(root, 'ledger.json') }
   const q = { ...query, sessionId: 'parent', from: localDayKey(at), to: localDayKey(at) }
+  const noLogs = { get: () => ({ get: () => ({ snapshotEvents: () => [] }) }) }
+  const planLedger = await getSessionBilling(detailLedger, noLogs, { ...query, sessionId: 'child', basisOnly: true })
+  assert.equal(planLedger.totalCalls, 0)
+  assert.equal(planLedger.recorded.cost, 5)
+  assert.equal(planLedger.preferredBasis, 'plan', 'fall back to the recorded basis when no calls can be replayed')
   const detail = sessionBillingSchema.parse(await getSessionBilling(detailLedger, ctx, q))
   assert.equal(detail.totalCalls, 62)
+  assert.equal(detail.preferredBasis, 'api')
   assert.equal(detail.calls.length, 50)
   assert.equal(detail.rows.find(r => r.bucket === 'input').tokens, 6200)
   assert.ok(Math.abs(detail.rows.reduce((n, r) => n + r.cost, 0) - detail.cost) < 1e-12)
   const page2 = await getSessionBilling(detailLedger, ctx, { ...q, offset: 50 })
   assert.equal(page2.calls.length, 12)
+  assert.equal(detail.trend, undefined, 'legacy responses stay compact')
+  const trendQuery = statisticsQuerySchema.parse({ ...q, includeTrend: true, offset: 50 })
+  const full = sessionBillingSchema.parse(await getSessionBilling(detailLedger, ctx, trendQuery))
+  assert.equal(full.calls.length, 12)
+  assert.deepEqual(full.trend.cost, [...detail.calls, ...page2.calls].map(call => call.cost))
+  assert.deepEqual(full.trend.tokens, Array(62).fill(180))
+  assert.deepEqual(full.trend.cache, Array(62).fill(31.25))
+  assert.ok(full.snapshotId)
+  const nextQuery = statisticsQuerySchema.parse({ ...trendQuery, knownTrend: full.snapshotId, offset: 0 })
+  const next = sessionBillingSchema.parse(await getSessionBilling(detailLedger, ctx, nextQuery))
+  assert.equal(next.trend, undefined, 'an unchanged chart need not travel with each page')
+  assert.equal(next.snapshotId, full.snapshotId)
+  const changed = await getSessionBilling(detailLedger, ctx, { ...nextQuery, knownTrend: 'older' })
+  assert.deepEqual(changed.trend, full.trend)
   assert.equal(page2.cost, detail.cost, 'pagination cannot shrink the full-session amount')
   assert.deepEqual(page2.callShares, detail.callShares, 'call chart is identical across call pages')
   assert.equal(detail.callShares.length, 8, 'seven calls and one bounded remainder')
@@ -138,6 +169,32 @@ try {
     assert.ok(Math.abs(ranked.callShares.reduce((n, row) => n + value(row), 0) - value(ranked)) < 1e-12)
     assert.ok(ranked.callShares.slice(0, -1).every((row, i, rows) => !i || value(row) <= value(rows[i - 1])), 'ranking follows the selected cost basis')
   }
+  // The conversation tab filters before calculating turn, type and call pages.
+  // Its snapshots must never replace the legacy mixed-basis results.
+  const byBasis = { ...detailLedger, config: { ...config, planBilling: { models: { 'test:m': 'plan' } } } }
+  const readBasis = async args => sessionBillingSchema.parse(await getSessionBilling(byBasis, mixedCtx,
+    statisticsQuerySchema.parse({ ...q, basisOnly: true, ...args })))
+  const apiPage = await readBasis({ basis: 'api' })
+  const planPage = await readBasis({ basis: 'plan' })
+  const lastPlanPage = await readBasis({ basis: 'plan', offset: 50 })
+  for (const page of [apiPage, planPage, lastPlanPage]) assert.equal(page.preferredBasis, 'plan', 'use all matching tokens before filtering and paging')
+  assert.ok(apiPage.totalCalls && planPage.totalCalls > 50)
+  assert.equal(apiPage.totalCalls + planPage.totalCalls, mixed.totalCalls)
+  for (const [basis, page] of [['api', apiPage], ['plan', planPage]]) {
+    const { trend } = await readBasis({ basis, includeTrend: true, basisOnly: true })
+    assert.equal(trend.cost.length, page.totalCalls)
+    assert.ok(Math.abs(trend.cost.reduce((a, b) => a + b, 0) - page.cost) < 1e-10)
+  }
+  assert.ok([...planPage.calls, ...lastPlanPage.calls].every(row => row.plan))
+  assert.equal(lastPlanPage.calls.length, planPage.totalCalls - 50)
+  assert.ok(apiPage.calls.every(row => !row.plan))
+  for (const page of [apiPage, planPage]) {
+    assert.equal(page.turns.reduce((n, row) => n + row.calls, 0), page.totalCalls)
+    assert.equal(page.kinds.reduce((n, row) => n + row.calls, 0), page.totalCalls)
+    assert.deepEqual(page.recorded, mixed.recorded)
+  }
+  assert.ok(Math.abs(apiPage.cost + planPage.cost - mixed.cost) < 1e-12)
+  assert.equal((await getSessionBilling(byBasis, mixedCtx, { ...q, basis: 'api' })).totalCalls, mixed.totalCalls)
   const unknownLedger = { ...detailLedger, config: { ...config, prices: { providers: {} } } }
   const unknown = await getSessionBilling(unknownLedger, ctx, q)
   assert.ok(unknown.callShares.every(row => row.unpriced), 'unknown prices remain unknown, including the remainder')

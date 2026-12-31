@@ -98,7 +98,7 @@ window.__ModuleLoader__.load({
         dialog.showModal()
         return () => { dialog.close(); expandButton.current?.focus() }
       }, [expanded])
-      const money = value => formatMoneyUsd(value, config)
+      const money = value => formatMoneyUsd(value, config, config.sessionMoneyPrecision === 'configured')
       const percent = (value, cap) => cap > 0 && Number.isFinite(Number(value)) ? Math.min(100, Math.max(0, Number(value) / cap * 100)) : null
       const budgetPercent = percent(Number(previewData.state.budgetUsed) * (Number(config.exchangeRate) || 1), Number(previewData.config.budget?.amount))
       const goPercent = previewData.state.goQuota?.rolling?.percent ?? null
@@ -148,7 +148,14 @@ window.__ModuleLoader__.load({
       registry.sessionList = { on: config.sessionListCosts === true, patch: { sessionListCosts: config.sessionListCosts !== true } }
       registry.localSavings = { on: config.localSavings?.enabled === true, patch: { localSavings: { ...config.localSavings, enabled: config.localSavings?.enabled !== true } } }
       const strip = config.quotaStrip ?? {}
-      const planAmount = examples ? '$1.0000' : Object.values(previewData.state.codingPlans ?? {}).flatMap(plan => Object.values(plan.windows ?? {})).find(win => win?.percent == null && typeof win?.text === 'string')?.text
+      // 独立挂载的外观面板不一定提供额度助手。仅输入区的金额预览需要读取套餐。
+      let planAmount
+      if (region === 'composer' && strip.planAmounts !== false && typeof props.codingPlanWindowEntries === 'function') {
+        const amountPlans = examples ? { modelgo: { windows: { balance: { text: '$1.0000' } } } } : previewData.state.codingPlans
+        const planWindows = Object.entries(amountPlans ?? {}).flatMap(([id, plan]) => props.codingPlanWindowEntries(plan?.windows, id, config))
+        planAmount = (planWindows.find(([, win]) => win?.monetary)
+          ?? planWindows.find(([, win]) => win?.percent == null && typeof win?.text === 'string'))?.[1].text
+      }
       const codex = previewData.state.displayPreviewCodex
       const codexPercentages = codex?.status === 'ok' ? Object.entries(codex.windows ?? {}).map(([key, win]) => ({ key, pct: Number.isFinite(win?.percent) ? Math.max(0, Math.min(100, 100 - win.percent)) : null })) : []
       const codexStrip = item('strip-codex', text('输入框上方 · Codex 额度', 'Above composer · Codex quota'),
@@ -157,7 +164,7 @@ window.__ModuleLoader__.load({
         el('span', { className: 'cm-qchip' }, el('span', { className: 'cm-qlabel' }, 'Codex'),
           ...(codexPercentages.length ? codexPercentages : [{ pct: null }]).map(({ key, pct }, index) => el('span', { key: index, className: 'cm-qseg' },
             el('span', { className: 'cm-qbar' }, el('span', { className: 'cm-qfill', style: { width: (pct ?? 0) + '%' } })),
-            el('span', { className: 'cm-qtext' }, pct === null ? '—' : (codexPercentages.length > 1 ? (key === 'five' ? '5h' : t('goShortWeekly')) + ' ' : '') + t('quotaRemaining', { pct }))))))
+            el('span', { className: 'cm-qtext' }, pct === null ? '—' : (codexPercentages.length > 1 ? (key === 'five' ? '5h' : t('goShortWeekly')) + ' ' : '') + t('quotaRemaining', { pct: pct.toFixed(2) }))))))
       const stripItem = (key, label, value, kind) => {
         const on = strip.enabled === true && strip[key] !== false
         // Enabling one item from a disabled strip must not show its siblings unexpectedly.
@@ -166,7 +173,7 @@ window.__ModuleLoader__.load({
         const pct = value === null ? null : remaining ? 100 - value : value
         return item('strip-' + key, text('输入框上方 · ', 'Above composer · ') + label, on, { quotaStrip: { ...next, enabled: true, promptSeen: true }, ...(strip.enabled ? {} : { codexQuotaStrip: false }) },
           el('span', { className: 'cm-qchip' }, el('span', { className: 'cm-qlabel' }, label),
-            el('span', { className: 'cm-qbar' }, el('span', { className: 'cm-qfill', style: { width: (pct ?? 0) + '%' } })), el('span', { className: 'cm-qtext' }, pct === null ? '—' : t(remaining ? 'quotaRemaining' : 'quotaUsed', { pct: Number(pct.toFixed(1)) })),
+            el('span', { className: 'cm-qbar' }, el('span', { className: 'cm-qfill', style: { width: (pct ?? 0) + '%' } })), el('span', { className: 'cm-qtext' }, pct === null ? '—' : t(remaining ? 'quotaRemaining' : 'quotaUsed', { pct: pct.toFixed(2) })),
             key === 'plans' && strip.planAmounts !== false && planAmount ? el('span', { className: 'cm-qtext' }, planAmount) : null))
       }
       const sessionHeader = region === 'conversation' ? item('session-header', labels['session-header'], config.hideSessionCostHeader !== true,
@@ -251,7 +258,7 @@ window.__ModuleLoader__.load({
         el('div', { className: 'cm-preview cm-region-preview', role: 'tabpanel', id: id + '-panel', 'aria-labelledby': id + region, 'data-region': region },
           el('div', { className: 'cm-preview-workspace' }, el('div', { className: 'cm-preview-scene' }, scene),
             el(DisplayInspector, { props, config, set, selected, selectedPlan, selectPlan, select, labels, registry, text, region, examples, previewData,
-              currencyChoices: currencyChoices(config, text), currencyPatch,
+              currencyChoices: currencyChoices(config, text), balanceCurrencies: currencyChoices(null, text), currencyPatch,
               stylesOpen, setStylesOpen,
               openBalance: () => { setExpanded(false); props.onNavigate('overview', 'balance') },
               openQuota: () => { setExpanded(false); props.onNavigate('quotas', selected === 'codex' || selected === 'strip-codex' ? 'codex' : selectedPlan) } }))))
@@ -374,13 +381,15 @@ window.__ModuleLoader__.load({
               }),
               el('span', null, text('隐藏今日消耗金额(开启后侧边栏/预算明细/概览卡片不再显示今日费用)', "Hide today's cost (today's amount removed from sidebar, budget details and overview card)"))),
             el('div', { className: 'cm-grid-group' }, t('groupSidebar')),
-            el('div', { className: 'cm-field' },
-              el('label', null, t('sidebarTodayMetric')),
-              el('select', { className: 'cm-input', value: draft?.sidebarTodayMetric ?? 'cost',
-                onChange: event => setField('sidebarTodayMetric', event.target.value) },
-                el('option', { value: 'cost' }, t('sidebarTodayCost')),
-                el('option', { value: 'tokens' }, t('sidebarTodayTokens')),
-                el('option', { value: 'both' }, uiText(locale, '费用与 Token', 'Cost and tokens')))),
+            el('div', { className: 'cm-field', role: 'group', 'aria-label': t('sidebarTodayMetric') },
+              el('span', null, t('sidebarTodayMetric')),
+              ...todayFieldOptions(draft ?? config, text).map(({ option, label, checked, disabled, patch }) =>
+                el('label', { className: 'cm-check', key: option },
+                  el('input', { type: 'checkbox', checked, disabled, 'data-display-option': option, onChange: event => {
+                    const change = patch(event.target.checked)
+                    setDraft(previous => ({ ...(previous ?? config), ...change }))
+                  } }), label))),
+            sidebarTokenUnitControl(draft ?? config, text, value => setField('sidebarTokenUnit', value)),
             el('div', { className: 'cm-field' },
               el('label', null, t('balanceDisplayLabel')),
               el('select', {
